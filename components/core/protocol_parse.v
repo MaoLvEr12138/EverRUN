@@ -1,6 +1,7 @@
 // Byte-level frame bridge between spi_slave and the service router.
-// RX assembles a fixed 6-byte frame.
-// TX serializes a fixed 6-byte frame with a short alignment window.
+// RX assembles one fixed 6-byte control frame per SPI exchange.
+// TX serializes one ACK, busy, error, or ready response frame with a short
+// alignment window.
 module protocol_parse
 (
     input  wire clk,
@@ -262,9 +263,9 @@ end
 //////////////////////////////////////////////////////
 // TX frame serialization
 //
-// The first bytes after a request are alignment bytes. They give the router
-// and component path a byte-wide window to stage the response before the
-// readback bytes begin.
+// The first bytes after a received control frame are alignment bytes. They give
+// the router a byte-wide window to stage this exchange's ACK, busy, error, or
+// already-ready poll response before the readback bytes begin.
 //////////////////////////////////////////////////////
 
 reg        tx_busy;
