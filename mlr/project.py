@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-import re
 from typing import Any
 
 from mlr.simple_yaml import load_simple_yaml
-
 
 TYPE_WIDTHS: dict[str, int] = {
     "bool": 1,
@@ -41,15 +40,11 @@ class ServiceSpec:
 
     @property
     def c_macro_name(self) -> str:
-        return sanitize_identifier(
-            f"PERIPHX_{self.component_name}_{self.name}_ID"
-        ).upper()
+        return sanitize_identifier(f"PERIPHX_{self.component_name}_{self.name}_ID").upper()
 
     @property
     def c_function_name(self) -> str:
-        return sanitize_identifier(
-            f"periphx_{self.component_name}_{self.name}"
-        )
+        return sanitize_identifier(f"periphx_{self.component_name}_{self.name}")
 
     @property
     def port_prefix(self) -> str:
@@ -71,10 +66,7 @@ class ComponentSpec:
 
     @property
     def pin_port_names(self) -> dict[str, str]:
-        return {
-            pin_name: sanitize_identifier(f"{self.name}_{pin_name}")
-            for pin_name in self.pins
-        }
+        return {pin_name: sanitize_identifier(f"{self.name}_{pin_name}") for pin_name in self.pins}
 
 
 @dataclass(slots=True)

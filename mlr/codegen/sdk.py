@@ -38,7 +38,9 @@ def write_sdk_header(spec: ProjectSpec, path: Path) -> Path:
     lines.append(f"#define PERIPHX_FRAME_LEN {FRAME_LEN}u")
     lines.append(f"#define PERIPHX_BRIDGE_LATENCY_LEN {BRIDGE_LATENCY_LEN}u")
     lines.append(f"#define PERIPHX_SERIALIZED_TURNAROUND_LEN {SERIALIZED_TURNAROUND_LEN}u")
-    lines.append("#define PERIPHX_TURNAROUND_LEN (PERIPHX_BRIDGE_LATENCY_LEN + PERIPHX_SERIALIZED_TURNAROUND_LEN)")
+    lines.append(
+        "#define PERIPHX_TURNAROUND_LEN (PERIPHX_BRIDGE_LATENCY_LEN + PERIPHX_SERIALIZED_TURNAROUND_LEN)"
+    )
     lines.append("#define PERIPHX_RESPONSE_OFFSET (PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN)")
     lines.append("#define PERIPHX_TRANSACTION_LEN (PERIPHX_RESPONSE_OFFSET + PERIPHX_FRAME_LEN)")
     lines.append(f"#define PERIPHX_MSG_REQUEST {REQUEST_MSG_TYPE:#x}u")
@@ -89,13 +91,21 @@ def write_sdk_header(spec: ProjectSpec, path: Path) -> Path:
         macro = service.c_macro_name
         lines.append(f"#define {macro} {service.service_id}u")
     lines.append("")
-    lines.append("void periphx_device_init(periphx_device_t *dev, periphx_transport_fn transfer, void *user);")
+    lines.append(
+        "void periphx_device_init(periphx_device_t *dev, periphx_transport_fn transfer, void *user);"
+    )
     lines.append(
         "int periphx_transfer_frame(periphx_device_t *dev, const periphx_frame_t *request, periphx_frame_t *response);"
     )
-    lines.append("int periphx_call_u32(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t *response_value);")
-    lines.append("int periphx_call_u8(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t *response_value);")
-    lines.append("int periphx_call_bool(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t *response_value);")
+    lines.append(
+        "int periphx_call_u32(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t *response_value);"
+    )
+    lines.append(
+        "int periphx_call_u8(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t *response_value);"
+    )
+    lines.append(
+        "int periphx_call_bool(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t *response_value);"
+    )
     lines.append("")
     for component in spec.components:
         if component.component_type == "uart":
@@ -155,31 +165,43 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("    return (uint8_t)(crc & 0xFu);")
     lines.append("}")
     lines.append("")
-    lines.append("static void pack_frame(const periphx_frame_t *frame, uint8_t bytes[PERIPHX_FRAME_LEN])")
+    lines.append(
+        "static void pack_frame(const periphx_frame_t *frame, uint8_t bytes[PERIPHX_FRAME_LEN])"
+    )
     lines.append("{")
     lines.append("    bytes[0] = frame->server_id;")
     lines.append("    bytes[1] = (uint8_t)(frame->payload >> 24);")
     lines.append("    bytes[2] = (uint8_t)(frame->payload >> 16);")
     lines.append("    bytes[3] = (uint8_t)(frame->payload >> 8);")
     lines.append("    bytes[4] = (uint8_t)frame->payload;")
-    lines.append("    bytes[5] = (uint8_t)(((frame->crc4 & 0xFu) << 4) | (frame->msg_type & 0xFu));")
+    lines.append(
+        "    bytes[5] = (uint8_t)(((frame->crc4 & 0xFu) << 4) | (frame->msg_type & 0xFu));"
+    )
     lines.append("}")
     lines.append("")
-    lines.append("static void unpack_frame(periphx_frame_t *frame, const uint8_t bytes[PERIPHX_FRAME_LEN])")
+    lines.append(
+        "static void unpack_frame(periphx_frame_t *frame, const uint8_t bytes[PERIPHX_FRAME_LEN])"
+    )
     lines.append("{")
     lines.append("    frame->server_id = bytes[0];")
-    lines.append("    frame->payload = ((uint32_t)bytes[1] << 24) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 8) | (uint32_t)bytes[4];")
+    lines.append(
+        "    frame->payload = ((uint32_t)bytes[1] << 24) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 8) | (uint32_t)bytes[4];"
+    )
     lines.append("    frame->msg_type = (uint8_t)(bytes[5] & 0xFu);")
     lines.append("    frame->crc4 = (uint8_t)((bytes[5] >> 4) & 0xFu);")
     lines.append("}")
     lines.append("")
-    lines.append("void periphx_device_init(periphx_device_t *dev, periphx_transport_fn transfer, void *user)")
+    lines.append(
+        "void periphx_device_init(periphx_device_t *dev, periphx_transport_fn transfer, void *user)"
+    )
     lines.append("{")
     lines.append("    dev->transfer = transfer;")
     lines.append("    dev->user = user;")
     lines.append("}")
     lines.append("")
-    lines.append("static int transfer_bytes(periphx_device_t *dev, const uint8_t *tx_bytes, uint8_t *rx_bytes, size_t len)")
+    lines.append(
+        "static int transfer_bytes(periphx_device_t *dev, const uint8_t *tx_bytes, uint8_t *rx_bytes, size_t len)"
+    )
     lines.append("{")
     lines.append("    if (dev->transfer == NULL) {")
     lines.append("        return PERIPHX_ERR_IO;")
@@ -190,7 +212,9 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("    return PERIPHX_OK;")
     lines.append("}")
     lines.append("")
-    lines.append("int periphx_transfer_frame(periphx_device_t *dev, const periphx_frame_t *request, periphx_frame_t *response)")
+    lines.append(
+        "int periphx_transfer_frame(periphx_device_t *dev, const periphx_frame_t *request, periphx_frame_t *response)"
+    )
     lines.append("{")
     lines.append("    uint8_t tx_bytes[PERIPHX_TRANSACTION_LEN];")
     lines.append("    uint8_t rx_bytes[PERIPHX_TRANSACTION_LEN];")
@@ -216,7 +240,9 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("     * The four-byte on-wire gap keeps the response boundary stable while")
     lines.append("     * the request crosses the parser, router, and SPI TX FIFO domains.")
     lines.append("     */")
-    lines.append("    if (transfer_bytes(dev, tx_bytes, rx_bytes, PERIPHX_TRANSACTION_LEN) != PERIPHX_OK) {")
+    lines.append(
+        "    if (transfer_bytes(dev, tx_bytes, rx_bytes, PERIPHX_TRANSACTION_LEN) != PERIPHX_OK) {"
+    )
     lines.append("        return PERIPHX_ERR_IO;")
     lines.append("    }")
     lines.append("    unpack_frame(response, rx_bytes + PERIPHX_RESPONSE_OFFSET);")
@@ -229,7 +255,9 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("    return PERIPHX_OK;")
     lines.append("}")
     lines.append("")
-    lines.append("int periphx_call_u32(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t *response_value)")
+    lines.append(
+        "int periphx_call_u32(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t *response_value)"
+    )
     lines.append("{")
     lines.append("    periphx_frame_t request = { service_id, value, PERIPHX_MSG_REQUEST, 0u };")
     lines.append("    periphx_frame_t response = {0};")
@@ -249,12 +277,16 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("    return PERIPHX_OK;")
     lines.append("}")
     lines.append("")
-    lines.append("int periphx_call_u8(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t *response_value)")
+    lines.append(
+        "int periphx_call_u8(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t *response_value)"
+    )
     lines.append("{")
     lines.append("    return periphx_call_u32(dev, service_id, (uint32_t)value, response_value);")
     lines.append("}")
     lines.append("")
-    lines.append("int periphx_call_bool(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t *response_value)")
+    lines.append(
+        "int periphx_call_bool(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t *response_value)"
+    )
     lines.append("{")
     lines.append("    return periphx_call_u32(dev, service_id, value ? 1u : 0u, response_value);")
     lines.append("}")
@@ -411,9 +443,7 @@ def emit_uart_source_functions(spec: ProjectSpec, component: ComponentSpec) -> l
     services = {service.name: service for service in component.services}
     missing = [name for name in UART_SERVICE_NAMES if name not in services]
     if missing:
-        raise ValueError(
-            f"uart component {component.name} missing services: {', '.join(missing)}"
-        )
+        raise ValueError(f"uart component {component.name} missing services: {', '.join(missing)}")
 
     clock_hz = sdk_clock_hz(spec)
     configure_macro = services["configure"].c_macro_name

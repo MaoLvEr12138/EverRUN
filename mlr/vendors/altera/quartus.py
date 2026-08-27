@@ -10,15 +10,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+from mlr.project import ProjectSpec
 
 PROJECT_NAME = "periphx_generated"
+
 
 # @brief 执行当前构建入口使用的 Altera Quartus 编译流程。
 # @param spec 规范化后的工程配置、组件和服务信息。
 # @param generated_rtl 已生成的顶层 RTL 文件路径。
 # @param output_root mlr 产物输出根目录。
 # @return None。
-def run_quartus_flow(spec, generated_rtl: Path, output_root: Path) -> None:
+def run_quartus_flow(
+    spec: ProjectSpec,
+    generated_rtl: Path,
+    output_root: Path,
+) -> None:
     eda_path = spec.fpga.get("EDA_path")
     if not eda_path:
         print("[INFO] EDA_path is empty, bitstream build skipped.")
@@ -36,12 +42,17 @@ def run_quartus_flow(spec, generated_rtl: Path, output_root: Path) -> None:
     print("[INFO] Quartus compile started. This step can take several minutes.")
     run_quartus(eda_exe, tcl_path, quartus_dir)
 
+
 # @brief 执行兼容旧入口日志行为的 Altera Quartus 编译流程。
 # @param spec 规范化后的工程配置、组件和服务信息。
 # @param generated_rtl 已生成的顶层 RTL 文件路径。
 # @param output_root mlr 产物输出根目录。
 # @return None。
-def run_legacy_quartus_flow(spec, generated_rtl: Path, output_root: Path) -> None:
+def run_legacy_quartus_flow(
+    spec: ProjectSpec,
+    generated_rtl: Path,
+    output_root: Path,
+) -> None:
     eda_path = spec.fpga.get("EDA_path")
     if not eda_path or not Path(str(eda_path)).exists():
         print("[INFO] Quartus executable not found, generation only.")
@@ -53,42 +64,45 @@ def run_legacy_quartus_flow(spec, generated_rtl: Path, output_root: Path) -> Non
     write_quartus_script(spec, generated_rtl, tcl_path, quartus_dir)
     run_quartus(Path(str(eda_path)), tcl_path, quartus_dir)
 
+
 # @brief 生成 Quartus 编译用 TCL 脚本和配套 SDC 文件。
 # @param spec 规范化后的工程配置、组件和服务信息。
 # @param generated_rtl 已生成的顶层 RTL 文件路径。
 # @param tcl_path Quartus TCL 脚本目标路径。
 # @param quartus_dir Quartus 工作目录路径。
 # @return None。
-def write_quartus_script(spec, generated_rtl: Path, tcl_path: Path, quartus_dir: Path) -> None:
+def write_quartus_script(
+    spec: ProjectSpec,
+    generated_rtl: Path,
+    tcl_path: Path,
+    quartus_dir: Path,
+) -> None:
     repo_root = spec.workspace_dir.parent
     core_rtl_dir = repo_root / "components" / "core"
     sdc_path = quartus_dir / f"{PROJECT_NAME}.sdc"
     write_quartus_sdc(spec, sdc_path)
 
-    verilog_files = []
-    for rtl_file in sorted(core_rtl_dir.glob("*.v")):
-        verilog_files.append(rtl_file)
+    verilog_files = sorted(core_rtl_dir.glob("*.v"))
     for component in spec.components:
         rtl_dir = repo_root / "components" / component.component_type / "rtl"
-        for rtl_file in sorted(rtl_dir.glob("*.v")):
-            verilog_files.append(rtl_file)
+        verilog_files.extend(sorted(rtl_dir.glob("*.v")))
     verilog_files.append(generated_rtl)
 
     tcl_lines = [
         "package require ::quartus::project",
         "package require ::quartus::flow",
         f"project_new {PROJECT_NAME} -overwrite",
-        f"set_global_assignment -name FAMILY \"{spec.fpga.get('family', '')}\"",
+        f'set_global_assignment -name FAMILY "{spec.fpga.get("family", "")}"',
         f"set_global_assignment -name DEVICE {spec.fpga.get('device', '')}",
         "set_global_assignment -name TOP_LEVEL_ENTITY periphx_top",
         "set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files",
-        f"set_global_assignment -name SDC_FILE \"{sdc_path.resolve().as_posix()}\"",
+        f'set_global_assignment -name SDC_FILE "{sdc_path.resolve().as_posix()}"',
         "set_global_assignment -name TIMEQUEST_REPORT_SCRIPT_INCLUDE_DEFAULT_ANALYSIS OFF",
     ]
 
     for verilog_file in verilog_files:
         tcl_lines.append(
-            f"set_global_assignment -name VERILOG_FILE \"{verilog_file.resolve().as_posix()}\""
+            f'set_global_assignment -name VERILOG_FILE "{verilog_file.resolve().as_posix()}"'
         )
 
     tcl_lines.extend(emit_pin_assignments(spec))
@@ -107,11 +121,12 @@ def write_quartus_script(spec, generated_rtl: Path, tcl_path: Path, quartus_dir:
 
     tcl_path.write_text("\n".join(tcl_lines) + "\n", encoding="utf-8")
 
+
 # @brief 根据工程时钟配置生成 Quartus 时序约束 SDC 文件。
 # @param spec 规范化后的工程配置、组件和服务信息。
 # @param sdc_path SDC 文件目标路径。
 # @return None。
-def write_quartus_sdc(spec, sdc_path: Path) -> None:
+def write_quartus_sdc(spec: ProjectSpec, sdc_path: Path) -> None:
     clock_cfg = spec.config.get("clock", {}) or {}
     input_freq = clock_cfg.get("input_freq")
 
@@ -134,10 +149,11 @@ def write_quartus_sdc(spec, sdc_path: Path) -> None:
     ]
     sdc_path.write_text("\n".join(sdc_lines) + "\n", encoding="utf-8")
 
+
 # @brief 生成 Quartus 引脚位置和 IO 标准约束的 TCL 行。
 # @param spec 规范化后的工程配置、组件和服务信息。
 # @return Quartus 引脚约束 TCL 行列表。
-def emit_pin_assignments(spec) -> list[str]:
+def emit_pin_assignments(spec: ProjectSpec) -> list[str]:
     lines: list[str] = []
 
     # @brief 向当前引脚约束列表追加单个端口的约束行。
@@ -148,7 +164,7 @@ def emit_pin_assignments(spec) -> list[str]:
         if not pin:
             return
         lines.append(f"set_location_assignment {pin} -to {port}")
-        lines.append(f"set_instance_assignment -name IO_STANDARD \"3.3-V LVCMOS\" -to {port}")
+        lines.append(f'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to {port}')
 
     add_pin("clk", spec.clock_pin)
     add_pin("rst_n", spec.rst_pin)
@@ -163,29 +179,29 @@ def emit_pin_assignments(spec) -> list[str]:
 
     return lines
 
+
 # @brief 调用 quartus_sh 执行 TCL 脚本并复制生成的 bitstream。
 # @param eda_exe quartus_sh 可执行文件路径。
 # @param tcl_path Quartus TCL 脚本路径。
 # @param quartus_dir Quartus 工作目录路径。
 # @return None。
 def run_quartus(eda_exe: Path, tcl_path: Path, quartus_dir: Path) -> None:
-    process = subprocess.Popen(
-        [str(eda_exe), "-t", str(tcl_path.name)],
-        cwd=str(quartus_dir),
+    with subprocess.Popen(
+        [str(eda_exe), "-t", tcl_path.name],
+        cwd=quartus_dir,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         encoding="gbk",
         errors="ignore",
-    )
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            sys.stdout.write(line)
+        return_code = process.wait()
 
-    assert process.stdout is not None
-    for line in process.stdout:
-        sys.stdout.write(line)
-    process.wait()
-
-    if process.returncode != 0:
-        print(f"[ERROR] Quartus compile failed with exit code {process.returncode}")
+    if return_code != 0:
+        print(f"[ERROR] Quartus compile failed with exit code {return_code}")
         return
 
     dist_dir = quartus_dir.parent / "dist"

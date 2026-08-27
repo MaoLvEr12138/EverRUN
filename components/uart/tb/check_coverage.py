@@ -137,8 +137,7 @@ def main() -> int:
 
     functional = read_functional_coverage(functional_path)
     missing_points = [
-        point for point in REQUIRED_FUNCTIONAL_POINTS
-        if not functional.get(point, False)
+        point for point in REQUIRED_FUNCTIONAL_POINTS if not functional.get(point, False)
     ]
     covered_points = len(REQUIRED_FUNCTIONAL_POINTS) - len(missing_points)
     functional_pct = 100.0 * covered_points / len(REQUIRED_FUNCTIONAL_POINTS)
@@ -149,7 +148,9 @@ def main() -> int:
         return 1
     line_pct = 100.0 * line_covered / line_total
 
-    print(f"Functional coverage: {covered_points}/{len(REQUIRED_FUNCTIONAL_POINTS)} ({functional_pct:.2f}%)")
+    print(
+        f"Functional coverage: {covered_points}/{len(REQUIRED_FUNCTIONAL_POINTS)} ({functional_pct:.2f}%)"
+    )
     print(f"Estimated line coverage: {line_covered}/{line_total} ({line_pct:.2f}%)")
 
     failed = False

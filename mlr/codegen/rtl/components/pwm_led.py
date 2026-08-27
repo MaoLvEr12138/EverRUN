@@ -9,11 +9,13 @@ from textwrap import dedent
 
 from mlr.project import ComponentSpec, ProjectSpec, sanitize_identifier
 
+
 # @brief 生成 pwm_led 服务适配器模块的 Verilog 源码行。
 # @return pwm_led 适配器模块的 Verilog 源码行列表。
 def emit_pwm_led_adapter() -> list[str]:
-    return dedent(
-        """
+    return (
+        dedent(
+            """
         module periphx_pwm_led_adapter (
             input  wire        clk,
             input  wire        rst_n,
@@ -101,7 +103,11 @@ def emit_pwm_led_adapter() -> list[str]:
 
         endmodule
         """
-    ).strip().splitlines()
+        )
+        .strip()
+        .splitlines()
+    )
+
 
 # @brief 生成单个 pwm_led 组件实例与服务槽位连接的 Verilog 源码行。
 # @param spec 规范化后的工程配置、组件和服务信息。
@@ -163,6 +169,7 @@ def emit_pwm_led_instance(spec: ProjectSpec, component: ComponentSpec) -> list[s
         f"        .led_pwm                  ({port_map['led_pwm']})",
         "    );",
     ]
+
 
 # @brief 判断 pwm_led 组件的指定引脚是否为输出方向。
 # @param pin_name pwm_led 组件 interface 中的引脚名称。

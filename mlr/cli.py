@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from mlr.builder import build_workspace
 
@@ -15,7 +15,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mlr", description="PeriphX build tool")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    build_parser = subparsers.add_parser("build", help="Generate RTL, SDK, and bitstream artifacts.")
+    build_parser = subparsers.add_parser(
+        "build",
+        help="Generate RTL, SDK, and bitstream artifacts.",
+    )
     build_parser.add_argument(
         "--workspace",
         type=Path,

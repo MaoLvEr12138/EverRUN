@@ -8,8 +8,7 @@ from textwrap import dedent
 
 from mlr.project import ComponentSpec, ProjectSpec, ServiceSpec, sanitize_identifier
 
-
-UART_SERVICE_NAMES = ["configure", "write_byte", "read_byte", "get_status"]
+UART_SERVICE_NAMES = ("configure", "write_byte", "read_byte", "get_status")
 PARITY_CODES = {"none": 0, "odd": 1, "even": 2}
 
 
@@ -58,9 +57,7 @@ def uart_default_config_payload(spec: ProjectSpec, component: ComponentSpec) -> 
 
     baud_div = (clock_hz + (baudrate // 2)) // baudrate
     if baud_div <= 0 or baud_div > 0xFFFF:
-        raise ValueError(
-            f"{component.name}.baudrate produces unsupported baud_div {baud_div}"
-        )
+        raise ValueError(f"{component.name}.baudrate produces unsupported baud_div {baud_div}")
 
     payload = baud_div & 0xFFFF
     payload |= (data_bits - 5) << 16
@@ -73,17 +70,16 @@ def _require_uart_services(component: ComponentSpec) -> dict[str, ServiceSpec]:
     services = {service.name: service for service in component.services}
     missing = [name for name in UART_SERVICE_NAMES if name not in services]
     if missing:
-        raise ValueError(
-            f"uart component {component.name} missing services: {', '.join(missing)}"
-        )
+        raise ValueError(f"uart component {component.name} missing services: {', '.join(missing)}")
     return services
 
 
 # @brief 生成 UART 服务适配器模块的 Verilog 源码行。
 # @return UART 适配器模块的 Verilog 源码行列表。
 def emit_uart_adapter() -> list[str]:
-    return dedent(
-        """
+    return (
+        dedent(
+            """
         module periphx_uart_adapter
         #(
             parameter [31:0] DEFAULT_CONFIG = 32'h0003_01B2
@@ -295,7 +291,10 @@ def emit_uart_adapter() -> list[str]:
 
         endmodule
         """
-    ).strip().splitlines()
+        )
+        .strip()
+        .splitlines()
+    )
 
 
 # @brief 生成单个 uart 组件实例与服务槽位连接的 Verilog 源码行。

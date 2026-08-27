@@ -19,6 +19,7 @@ from mlr.codegen.rtl.components.uart import (
 )
 from mlr.project import ComponentSpec, ProjectSpec
 
+
 # @brief 生成包含组件适配器和 periphx_top 的 RTL 文件。
 # @param spec 规范化后的工程配置、组件和服务信息。
 # @param path 顶层生成 RTL 的目标路径。
@@ -51,6 +52,7 @@ def write_generated_rtl(spec: ProjectSpec, path: Path) -> Path:
 
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
 
 # @brief 生成 periphx_top 模块的 Verilog 源码行。
 # @param spec 规范化后的工程配置、组件和服务信息。
@@ -107,8 +109,12 @@ def emit_top_module(spec: ProjectSpec) -> list[str]:
     lines.append("")
     lines.append("    genvar slot_i;")
     lines.append("    generate")
-    lines.append("        for(slot_i = 0; slot_i < NUM_SLOTS; slot_i = slot_i + 1) begin : gen_slot_valid")
-    lines.append("            assign slot_service_valid[slot_i] = (slot_i < TOTAL_SERVICES) ? 1'b1 : 1'b0;")
+    lines.append(
+        "        for(slot_i = 0; slot_i < NUM_SLOTS; slot_i = slot_i + 1) begin : gen_slot_valid"
+    )
+    lines.append(
+        "            assign slot_service_valid[slot_i] = (slot_i < TOTAL_SERVICES) ? 1'b1 : 1'b0;"
+    )
     lines.append("        end")
     lines.append("    endgenerate")
     lines.append("")
@@ -164,7 +170,9 @@ def emit_top_module(spec: ProjectSpec) -> list[str]:
     lines.append("    );")
     lines.append("")
     lines.append("    generate")
-    lines.append("        for(slot_i = 0; slot_i < NUM_SLOTS; slot_i = slot_i + 1) begin : gen_rsp_default")
+    lines.append(
+        "        for(slot_i = 0; slot_i < NUM_SLOTS; slot_i = slot_i + 1) begin : gen_rsp_default"
+    )
     lines.append("            if(slot_i >= TOTAL_SERVICES) begin")
     lines.append("                assign slot_rsp_valid[slot_i] = 1'b0;")
     lines.append("                assign slot_rsp_msg_type[(slot_i*4) +: 4] = 4'h0;")
@@ -187,6 +195,7 @@ def emit_top_module(spec: ProjectSpec) -> list[str]:
 
     lines.append("endmodule")
     return lines
+
 
 # @brief 判断指定组件引脚在顶层端口中是否为输出方向。
 # @param component 组件规格信息。

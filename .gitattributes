@@ -1,0 +1,25 @@
+# Keep repository text deterministic across Windows and Unix checkouts.
+* text=auto
+
+*.c text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.sdc text eol=lf
+*.sh text eol=lf
+*.tcl text eol=lf
+*.toml text eol=lf
+*.v text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+.editorconfig text eol=lf
+.gitignore text eol=lf
+.python-version text eol=lf
+uv.lock text eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.sof binary
