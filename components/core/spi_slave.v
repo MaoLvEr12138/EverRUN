@@ -3,7 +3,9 @@
 
 // Byte-oriented SPI Mode 0 slave.
 // RX captures bytes from the external master.
-// TX stages the next byte in the clk domain and shifts it out on SCK.
+// TX stages the next byte in the clk domain and shifts it out on SCK. An empty
+// TX FIFO produces an idle byte at the next boundary; in a same-CS exchange,
+// the first post-request idle byte is the bridge-latency window.
 module spi_slave
 (
     input  wire clk,       // 系统时钟域，用于上层字节接口和跨时钟域同步
@@ -163,9 +165,8 @@ end
 // TX shift
 //////////////////////////////////////////////////////
 
-// Keep the next TX byte staged in the SPI domain.
-// The first byte after CS uses the staged byte directly so Mode 0 sees a
-// stable MSB on the first rising SCK edge.
+// Keep the next TX byte staged in the SPI domain. The first byte after CS uses
+// the staged reset value so Mode 0 sees a stable MSB on the first rising edge.
 always @(negedge spi_clk or posedge spi_cs_n or negedge rst_n)
 begin
     if(!rst_n)
@@ -196,6 +197,8 @@ begin
         if(tx_count_spi == 0)
         begin
             // 当前字节发送完成，在字节边界直接装载 FIFO 队首字节。
+            // If the response has not crossed clock domains yet, shift one
+            // idle byte before checking the FIFO again at the next boundary.
             tx_count_spi <= 3'd7;
             tx_shift_spi <= tx_fifo_valid ? tx_fifo_rd_data : 8'h00;
             tx_miso_spi  <= tx_fifo_valid ? tx_fifo_rd_data[7] : 1'b0;

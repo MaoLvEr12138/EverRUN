@@ -44,7 +44,7 @@ PeriphX 是面向 MCU 开发者的可配置 FPGA 外设框架。
   - Python 生成器，负责读取 manifest 并生成 RTL / SDK / Quartus 输入
 - `tests/build/mlr/`
   - 构建输出目录；这里面的内容都是生成物
-- `docs/frame_format.txt`
+- `docs/frame_format.md`
   - 当前协议帧格式的说明
 
 ## 构建流程

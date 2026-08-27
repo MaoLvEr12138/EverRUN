@@ -4,7 +4,13 @@
 
 
 FRAME_LEN = 6
-TURNAROUND_LEN = 3
+
+# The SPI bridge emits one idle byte before data written by protocol_parse can
+# cross into the SPI clock domain. protocol_parse then serializes three 0xFF
+# alignment bytes. TURNAROUND_LEN is the total on-wire gap seen by the MCU.
+BRIDGE_LATENCY_LEN = 1
+SERIALIZED_TURNAROUND_LEN = 3
+TURNAROUND_LEN = BRIDGE_LATENCY_LEN + SERIALIZED_TURNAROUND_LEN
 TURNAROUND_BYTE = 0xFF
 REQUEST_MSG_TYPE = 0x0
 RESPONSE_MSG_TYPE = 0x1

@@ -8,13 +8,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from mlr.codegen.protocol import (
+    BRIDGE_LATENCY_LEN,
     ERROR_MSG_TYPE,
     EVENT_MSG_TYPE,
     FRAME_LEN,
     REQUEST_MSG_TYPE,
     RESPONSE_MSG_TYPE,
+    SERIALIZED_TURNAROUND_LEN,
     TURNAROUND_BYTE,
-    TURNAROUND_LEN,
 )
 from mlr.project import ComponentSpec, ProjectSpec, ServiceSpec, sanitize_identifier
 
@@ -35,8 +36,11 @@ def write_sdk_header(spec: ProjectSpec, path: Path) -> Path:
     lines.append("#include <stdint.h>")
     lines.append("")
     lines.append(f"#define PERIPHX_FRAME_LEN {FRAME_LEN}u")
-    lines.append(f"#define PERIPHX_TURNAROUND_LEN {TURNAROUND_LEN}u")
-    lines.append("#define PERIPHX_TRANSACTION_LEN (PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN)")
+    lines.append(f"#define PERIPHX_BRIDGE_LATENCY_LEN {BRIDGE_LATENCY_LEN}u")
+    lines.append(f"#define PERIPHX_SERIALIZED_TURNAROUND_LEN {SERIALIZED_TURNAROUND_LEN}u")
+    lines.append("#define PERIPHX_TURNAROUND_LEN (PERIPHX_BRIDGE_LATENCY_LEN + PERIPHX_SERIALIZED_TURNAROUND_LEN)")
+    lines.append("#define PERIPHX_RESPONSE_OFFSET (PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN)")
+    lines.append("#define PERIPHX_TRANSACTION_LEN (PERIPHX_RESPONSE_OFFSET + PERIPHX_FRAME_LEN)")
     lines.append(f"#define PERIPHX_MSG_REQUEST {REQUEST_MSG_TYPE:#x}u")
     lines.append(f"#define PERIPHX_MSG_RESPONSE {RESPONSE_MSG_TYPE:#x}u")
     lines.append(f"#define PERIPHX_MSG_EVENT {EVENT_MSG_TYPE:#x}u")
@@ -44,10 +48,9 @@ def write_sdk_header(spec: ProjectSpec, path: Path) -> Path:
     lines.append("")
     lines.append("/*")
     lines.append(" * PeriphX transport baseline:")
-    lines.append(" * The current FPGA bridge keeps a short byte-alignment window between the")
-    lines.append(" * request and response halves of a transaction. The SDK therefore keeps")
-    lines.append(" * CS low across a request window, three alignment bytes, and a readback")
-    lines.append(" * window in a single SPI transfer.")
+    lines.append(" * The FPGA emits one bridge-latency byte followed by three serialized")
+    lines.append(" * alignment bytes between the request and response frames. The SDK keeps")
+    lines.append(" * CS low across all four turnaround bytes and the readback window.")
     lines.append(" * Once the transport contract is simplified, this helper can collapse")
     lines.append(" * back to a single-phase transfer without changing the public API.")
     lines.append(" */")
@@ -118,7 +121,7 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("{")
     lines.append("    uint8_t feedback = (uint8_t)(((crc_in >> 3) ^ bit_in) & 0x1u);")
     lines.append("    uint8_t crc_out = (uint8_t)((crc_in << 1) & 0xFu);")
-    lines.append("    if(feedback) {")
+    lines.append("    if (feedback) {")
     lines.append("        crc_out ^= 0x3u;")
     lines.append("    }")
     lines.append("    return (uint8_t)(crc_out & 0xFu);")
@@ -126,7 +129,7 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("")
     lines.append("static uint8_t crc4_byte(uint8_t crc_in, uint8_t data)")
     lines.append("{")
-    lines.append("    for(int bit = 7; bit >= 0; --bit) {")
+    lines.append("    for (int bit = 7; bit >= 0; --bit) {")
     lines.append("        crc_in = crc4_step(crc_in, (uint8_t)((data >> bit) & 0x1u));")
     lines.append("    }")
     lines.append("    return (uint8_t)(crc_in & 0xFu);")
@@ -134,7 +137,7 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("")
     lines.append("static uint8_t crc4_nibble(uint8_t crc_in, uint8_t data)")
     lines.append("{")
-    lines.append("    for(int bit = 3; bit >= 0; --bit) {")
+    lines.append("    for (int bit = 3; bit >= 0; --bit) {")
     lines.append("        crc_in = crc4_step(crc_in, (uint8_t)((data >> bit) & 0x1u));")
     lines.append("    }")
     lines.append("    return (uint8_t)(crc_in & 0xFu);")
@@ -178,10 +181,10 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("")
     lines.append("static int transfer_bytes(periphx_device_t *dev, const uint8_t *tx_bytes, uint8_t *rx_bytes, size_t len)")
     lines.append("{")
-    lines.append("    if(dev->transfer == NULL) {")
+    lines.append("    if (dev->transfer == NULL) {")
     lines.append("        return PERIPHX_ERR_IO;")
     lines.append("    }")
-    lines.append("    if(dev->transfer(dev->user, tx_bytes, rx_bytes, len) != 0) {")
+    lines.append("    if (dev->transfer(dev->user, tx_bytes, rx_bytes, len) != 0) {")
     lines.append("        return PERIPHX_ERR_IO;")
     lines.append("    }")
     lines.append("    return PERIPHX_OK;")
@@ -195,32 +198,32 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("    tmp.msg_type &= 0xFu;")
     lines.append("    tmp.crc4 = crc4_frame(&tmp);")
     lines.append("    pack_frame(&tmp, tx_bytes);")
-    lines.append("    #if PERIPHX_DEBUG_DEFERRED_READBACK")
-    lines.append("    for(size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {")
+    lines.append("#if PERIPHX_DEBUG_DEFERRED_READBACK")
+    lines.append("    for (size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {")
     lines.append("        tx_bytes[PERIPHX_FRAME_LEN + i] = PERIPHX_DEBUG_READBACK_TOKEN;")
     lines.append("    }")
-    lines.append("    #else")
-    lines.append("    for(size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {")
+    lines.append("#else")
+    lines.append("    for (size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {")
     lines.append(f"        tx_bytes[PERIPHX_FRAME_LEN + i] = 0x{TURNAROUND_BYTE:02X}u;")
     lines.append("    }")
-    lines.append("    #endif")
+    lines.append("#endif")
     lines.append("    /*")
     lines.append("     * Transaction layout:")
     lines.append("     *   - bytes 0..5  : request frame")
-    lines.append("     *   - bytes 6..8  : byte-alignment window")
-    lines.append("     *   - bytes 9..14 : readback frame")
-    lines.append("     * The alignment window is part of the current transport contract and")
-    lines.append("     * keeps the response byte boundary stable while the FPGA bridge drains")
-    lines.append("     * the request through parse/router/component logic.")
+    lines.append("     *   - byte 6      : SPI bridge latency")
+    lines.append("     *   - bytes 7..9  : serialized 0xFF alignment bytes")
+    lines.append("     *   - bytes 10..15: readback frame")
+    lines.append("     * The four-byte on-wire gap keeps the response boundary stable while")
+    lines.append("     * the request crosses the parser, router, and SPI TX FIFO domains.")
     lines.append("     */")
-    lines.append("    if(transfer_bytes(dev, tx_bytes, rx_bytes, PERIPHX_TRANSACTION_LEN) != PERIPHX_OK) {")
+    lines.append("    if (transfer_bytes(dev, tx_bytes, rx_bytes, PERIPHX_TRANSACTION_LEN) != PERIPHX_OK) {")
     lines.append("        return PERIPHX_ERR_IO;")
     lines.append("    }")
-    lines.append("    unpack_frame(response, rx_bytes + PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN);")
-    lines.append("    if(crc4_frame(response) != response->crc4) {")
+    lines.append("    unpack_frame(response, rx_bytes + PERIPHX_RESPONSE_OFFSET);")
+    lines.append("    if (crc4_frame(response) != response->crc4) {")
     lines.append("        return PERIPHX_ERR_CRC;")
     lines.append("    }")
-    lines.append("    if(response->server_id != request->server_id) {")
+    lines.append("    if (response->server_id != request->server_id) {")
     lines.append("        return PERIPHX_ERR_RESPONSE;")
     lines.append("    }")
     lines.append("    return PERIPHX_OK;")
@@ -231,16 +234,16 @@ def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
     lines.append("    periphx_frame_t request = { service_id, value, PERIPHX_MSG_REQUEST, 0u };")
     lines.append("    periphx_frame_t response = {0};")
     lines.append("    int status = periphx_transfer_frame(dev, &request, &response);")
-    lines.append("    if(status != PERIPHX_OK) {")
+    lines.append("    if (status != PERIPHX_OK) {")
     lines.append("        return status;")
     lines.append("    }")
-    lines.append("    if(response.msg_type == PERIPHX_MSG_ERROR) {")
+    lines.append("    if (response.msg_type == PERIPHX_MSG_ERROR) {")
     lines.append("        return PERIPHX_ERR_RESPONSE;")
     lines.append("    }")
-    lines.append("    if(response.msg_type != PERIPHX_MSG_RESPONSE) {")
+    lines.append("    if (response.msg_type != PERIPHX_MSG_RESPONSE) {")
     lines.append("        return PERIPHX_ERR_RESPONSE;")
     lines.append("    }")
-    lines.append("    if(response_value != NULL) {")
+    lines.append("    if (response_value != NULL) {")
     lines.append("        *response_value = response.payload;")
     lines.append("    }")
     lines.append("    return PERIPHX_OK;")
@@ -343,26 +346,26 @@ def emit_uart_pack_config() -> list[str]:
         "{",
         "    uint32_t baud_div;",
         "",
-        "    if(config == NULL || payload == NULL) {",
+        "    if (config == NULL || payload == NULL) {",
         "        return PERIPHX_ERR_PARAM;",
         "    }",
-        "    if(clock_hz == 0u || config->baudrate == 0u) {",
+        "    if (clock_hz == 0u || config->baudrate == 0u) {",
         "        return PERIPHX_ERR_PARAM;",
         "    }",
-        "    if(config->data_bits < 5u || config->data_bits > 8u) {",
+        "    if (config->data_bits < 5u || config->data_bits > 8u) {",
         "        return PERIPHX_ERR_PARAM;",
         "    }",
-        "    if(config->parity != PERIPHX_UART_PARITY_NONE &&",
+        "    if (config->parity != PERIPHX_UART_PARITY_NONE &&",
         "       config->parity != PERIPHX_UART_PARITY_ODD &&",
         "       config->parity != PERIPHX_UART_PARITY_EVEN) {",
         "        return PERIPHX_ERR_PARAM;",
         "    }",
-        "    if(config->stop_bits != 1u && config->stop_bits != 2u) {",
+        "    if (config->stop_bits != 1u && config->stop_bits != 2u) {",
         "        return PERIPHX_ERR_PARAM;",
         "    }",
         "",
         "    baud_div = (clock_hz + (config->baudrate / 2u)) / config->baudrate;",
-        "    if(baud_div == 0u || baud_div > 65535u) {",
+        "    if (baud_div == 0u || baud_div > 65535u) {",
         "        return PERIPHX_ERR_PARAM;",
         "    }",
         "",
@@ -422,7 +425,7 @@ def emit_uart_source_functions(spec: ProjectSpec, component: ComponentSpec) -> l
         "{",
         "    uint32_t payload = 0u;",
         f"    int status = periphx_pack_uart_config({clock_hz}u, config, &payload);",
-        "    if(status != PERIPHX_OK) {",
+        "    if (status != PERIPHX_OK) {",
         "        return status;",
         "    }",
         f"    return periphx_call_u32(dev, {configure_macro}, payload, response_value);",
@@ -437,10 +440,10 @@ def emit_uart_source_functions(spec: ProjectSpec, component: ComponentSpec) -> l
         "{",
         "    uint32_t response_value = 0u;",
         f"    int status = periphx_call_u32(dev, {read_macro}, 0u, &response_value);",
-        "    if(status != PERIPHX_OK) {",
+        "    if (status != PERIPHX_OK) {",
         "        return status;",
         "    }",
-        "    if(value != NULL) {",
+        "    if (value != NULL) {",
         "        *value = (uint8_t)(response_value & 0xFFu);",
         "    }",
         "    return PERIPHX_OK;",

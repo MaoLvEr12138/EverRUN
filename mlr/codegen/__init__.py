@@ -10,11 +10,13 @@ from textwrap import dedent
 from mlr.codegen.artifacts import generate_artifacts
 from mlr.codegen.meta import write_service_map as _write_service_map
 from mlr.codegen.meta import write_summary as _write_summary
+from mlr.codegen.protocol import BRIDGE_LATENCY_LEN
 from mlr.codegen.protocol import ERROR_MSG_TYPE
 from mlr.codegen.protocol import EVENT_MSG_TYPE
 from mlr.codegen.protocol import FRAME_LEN
 from mlr.codegen.protocol import REQUEST_MSG_TYPE
 from mlr.codegen.protocol import RESPONSE_MSG_TYPE
+from mlr.codegen.protocol import SERIALIZED_TURNAROUND_LEN
 from mlr.codegen.protocol import TURNAROUND_BYTE
 from mlr.codegen.protocol import TURNAROUND_LEN
 from mlr.codegen.rtl.components.pwm_led import emit_pwm_led_adapter as _emit_pwm_led_adapter

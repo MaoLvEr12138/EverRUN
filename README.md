@@ -46,7 +46,7 @@ What is still true:
     inputs
 - `tests/build/mlr/`
   - Generated artifacts; this is the output directory for the current build
-- `docs/frame_format.txt`
+- `docs/frame_format.md`
   - Canonical frame-format note for the current protocol contract
 
 ## Build Flow

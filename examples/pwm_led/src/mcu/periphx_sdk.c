@@ -82,28 +82,28 @@ int periphx_transfer_frame(periphx_device_t *dev, const periphx_frame_t *request
     tmp.crc4 = crc4_frame(&tmp);
     pack_frame(&tmp, tx_bytes);
     #if PERIPHX_DEBUG_DEFERRED_READBACK
-    for(size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {
+    for (size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {
         tx_bytes[PERIPHX_FRAME_LEN + i] = PERIPHX_DEBUG_READBACK_TOKEN;
     }
     #else
-    for(size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {
+    for (size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {
         tx_bytes[PERIPHX_FRAME_LEN + i] = 0xFFu;
     }
     #endif
     /*
-     * One SPI transaction carries the request plus three turnaround bytes
+     * One SPI transaction carries the request, four on-wire turnaround bytes,
      * and then a readback window:
      *   - bytes 0..5  : the actual request
-     *   - bytes 6..8  : turnaround / alignment bytes
-     *   - bytes 8..13 : the deferred response
-     * The extra turnaround bytes are intentional during bring-up because the
-     * FPGA prototype only presents the response after the request frame has
-     * fully drained through the router path.
+     *   - byte 6      : SPI bridge latency
+     *   - bytes 7..9  : serialized 0xFF alignment bytes
+     *   - bytes 10..15: the deferred response
+     * The gap is intentional because the response crosses the parser, router,
+     * and SPI TX FIFO domains before it appears on MISO.
      */
     if(transfer_bytes(dev, tx_bytes, rx_bytes, PERIPHX_TRANSACTION_LEN) != PERIPHX_OK) {
         return PERIPHX_ERR_IO;
     }
-    unpack_frame(response, rx_bytes + PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN);
+    unpack_frame(response, rx_bytes + PERIPHX_RESPONSE_OFFSET);
     if(crc4_frame(response) != response->crc4) {
         return PERIPHX_ERR_CRC;
     }

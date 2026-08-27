@@ -6,8 +6,11 @@
 #include <stdint.h>
 
 #define PERIPHX_FRAME_LEN 6u
-#define PERIPHX_TURNAROUND_LEN 3u
-#define PERIPHX_TRANSACTION_LEN (PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN)
+#define PERIPHX_BRIDGE_LATENCY_LEN 1u
+#define PERIPHX_SERIALIZED_TURNAROUND_LEN 3u
+#define PERIPHX_TURNAROUND_LEN (PERIPHX_BRIDGE_LATENCY_LEN + PERIPHX_SERIALIZED_TURNAROUND_LEN)
+#define PERIPHX_RESPONSE_OFFSET (PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN)
+#define PERIPHX_TRANSACTION_LEN (PERIPHX_RESPONSE_OFFSET + PERIPHX_FRAME_LEN)
 #define PERIPHX_MSG_REQUEST 0x0u
 #define PERIPHX_MSG_RESPONSE 0x1u
 #define PERIPHX_MSG_EVENT 0x2u
@@ -16,10 +19,9 @@
 /*
  * Temporary bring-up bridge:
  * The current FPGA prototype emits the response only after the request
- * frame has fully drained through the router path. A three-byte turnaround
- * window keeps the response aligned to a clean byte boundary, so the SDK
- * keeps CS low and clocks a request window, three turnaround bytes, and a
- * readback window in the same SPI transaction.
+ * frame has fully drained through the router path. One bridge-latency byte
+ * plus three serialized alignment bytes keep the response on a stable byte
+ * boundary. The SDK clocks all four turnaround bytes under the same CS.
  * Once the hardware contract is frozen, this can be collapsed back to a
  * single helper in one place.
  */
