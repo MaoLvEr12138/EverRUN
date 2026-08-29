@@ -1,8 +1,9 @@
 // Fixed service router.
 // The default build supports 256 slots.
 // Service ID is used directly as the slot index.
-// One request buffer and one response buffer keep request/response boundaries
-// clean across the router path.
+// The router accepts one outstanding service request at a time. A request CS
+// returns an ACK frame first; the service response is stored in a mailbox and
+// returned by a later poll CS.
 module data_router
 #(
     parameter integer NUM_SLOTS = 256
@@ -60,84 +61,77 @@ function integer clog2;
 endfunction
 
 localparam integer SLOT_BITS = clog2(NUM_SLOTS);
-localparam [3:0] MSG_REQUEST = 4'h0;
-localparam [3:0] MSG_ERROR   = 4'h3;
+localparam [3:0] MSG_REQUEST  = 4'h0;
+localparam [3:0] MSG_RESPONSE = 4'h1;
+localparam [3:0] MSG_ERROR    = 4'h3;
+localparam [3:0] MSG_POLL     = 4'h4;
 localparam [31:0] ERR_INVALID_SERVICE = 32'h0000_0001;
 localparam [31:0] ERR_BAD_TYPE        = 32'h0000_0002;
+localparam [31:0] ERR_BUSY            = 32'h0000_0003;
 
-reg                     req_pending;
-reg [7:0]               req_service_id_r;
-reg [3:0]               req_msg_type_r;
-reg [31:0]              req_payload_r;
-
-reg                     req_busy;
+reg                     request_active;
+reg                     response_ready;
 reg [SLOT_BITS-1:0]     active_slot;
 reg [7:0]               active_service_id;
+reg [3:0]               mailbox_msg_type;
+reg [31:0]              mailbox_payload;
 
-reg                     rsp_pending;
-reg [7:0]               rsp_server_id_r;
-reg [31:0]              rsp_payload_r;
-reg [3:0]               rsp_msg_type_r;
+reg                     out_pending;
+reg [7:0]               out_server_id;
+reg [3:0]               out_msg_type;
+reg [31:0]              out_payload;
 
-reg found_match;
-reg [SLOT_BITS-1:0] found_slot;
-
-reg [3:0]  selected_rsp_msg_type;
-reg [31:0] selected_rsp_payload;
+reg                     service_match;
+reg [SLOT_BITS-1:0]     req_slot;
+reg [3:0]               selected_rsp_msg_type;
+reg [31:0]              selected_rsp_payload;
 
 always @*
 begin
-    found_match = 1'b0;
-    found_slot  = req_service_id_r[SLOT_BITS-1:0];
+    service_match = 1'b0;
+    req_slot      = req_service_id[SLOT_BITS-1:0];
 
-    if({24'd0, req_service_id_r} < NUM_SLOTS)
+    if({24'd0, req_service_id} < NUM_SLOTS)
     begin
-        found_match = slot_service_valid[found_slot];
+        service_match = slot_service_valid[req_slot];
     end
 end
 
 always @*
 begin
-    selected_rsp_msg_type = 4'h0;
-    selected_rsp_payload  = 32'h0000_0000;
-
-    if(req_busy)
-    begin
-        selected_rsp_msg_type = slot_rsp_msg_type[(active_slot*4) +: 4];
-        selected_rsp_payload  = slot_rsp_payload[(active_slot*32) +: 32];
-    end
+    selected_rsp_msg_type = slot_rsp_msg_type[(active_slot*4) +: 4];
+    selected_rsp_payload  = slot_rsp_payload[(active_slot*32) +: 32];
 end
 
-assign req_ready      = !req_pending;
-assign tx_frame_valid = rsp_pending;
-assign tx_server_id   = rsp_server_id_r;
-assign tx_payload     = rsp_payload_r;
-assign tx_msg_type    = rsp_msg_type_r;
-assign router_busy    = req_pending || req_busy || rsp_pending;
+assign req_ready      = !out_pending;
+assign tx_frame_valid = out_pending;
+assign tx_server_id   = out_server_id;
+assign tx_payload     = out_payload;
+assign tx_msg_type    = out_msg_type;
+assign router_busy    = request_active || response_ready || out_pending;
 
 always @(posedge clk or negedge rst_n)
 begin
     if(!rst_n)
     begin
-        req_pending        <= 1'b0;
-        req_service_id_r   <= 8'h00;
-        req_msg_type_r     <= 4'h0;
-        req_payload_r      <= 32'h0000_0000;
-        req_busy           <= 1'b0;
-        active_slot        <= {SLOT_BITS{1'b0}};
-        active_service_id  <= 8'h00;
-        rsp_pending        <= 1'b0;
-        rsp_server_id_r    <= 8'h00;
-        rsp_payload_r      <= 32'h0000_0000;
-        rsp_msg_type_r     <= 4'h0;
-        slot_req_valid     <= {NUM_SLOTS{1'b0}};
-        slot_req_msg_type  <= {NUM_SLOTS*4{1'b0}};
-        slot_req_payload   <= {NUM_SLOTS*32{1'b0}};
-        router_error       <= 1'b0;
-        dbg_req_fire       <= 1'b0;
-        dbg_req_slot       <= 8'h00;
-        dbg_rsp_fire       <= 1'b0;
-        dbg_rsp_slot       <= 8'h00;
+        request_active   <= 1'b0;
+        response_ready   <= 1'b0;
+        active_slot      <= {SLOT_BITS{1'b0}};
+        active_service_id <= 8'h00;
+        mailbox_msg_type <= 4'h0;
+        mailbox_payload  <= 32'h0000_0000;
+        out_pending      <= 1'b0;
+        out_server_id    <= 8'h00;
+        out_msg_type     <= 4'h0;
+        out_payload      <= 32'h0000_0000;
+        slot_req_valid   <= {NUM_SLOTS{1'b0}};
+        slot_req_msg_type <= {NUM_SLOTS*4{1'b0}};
+        slot_req_payload <= {NUM_SLOTS*32{1'b0}};
+        router_error     <= 1'b0;
+        dbg_req_fire     <= 1'b0;
+        dbg_req_slot     <= 8'h00;
+        dbg_rsp_fire     <= 1'b0;
+        dbg_rsp_slot     <= 8'h00;
     end
     else
     begin
@@ -150,65 +144,83 @@ begin
         dbg_rsp_fire      <= 1'b0;
         dbg_rsp_slot      <= 8'h00;
 
-        // Queue one request pulse.
+        if(out_pending && tx_frame_ready)
+        begin
+            out_pending <= 1'b0;
+        end
+
+        if(request_active && slot_rsp_valid[active_slot])
+        begin
+            request_active  <= 1'b0;
+            response_ready  <= 1'b1;
+            mailbox_msg_type <= selected_rsp_msg_type;
+            mailbox_payload <= selected_rsp_payload;
+            dbg_rsp_fire    <= 1'b1;
+            dbg_rsp_slot    <= active_slot;
+        end
+
         if(req_valid && req_ready)
         begin
-            req_pending      <= 1'b1;
-            req_service_id_r <= req_service_id;
-            req_msg_type_r   <= req_msg_type;
-            req_payload_r    <= req_payload;
-        end
-
-        // Hand response data to protocol_parse when it is ready.
-        if(rsp_pending && tx_frame_ready)
-        begin
-            rsp_pending <= 1'b0;
-        end
-
-        // Capture the selected service response.
-        if(req_busy && slot_rsp_valid[active_slot] && !rsp_pending)
-        begin
-            rsp_pending       <= 1'b1;
-            rsp_server_id_r   <= active_service_id;
-            rsp_msg_type_r    <= selected_rsp_msg_type;
-            rsp_payload_r     <= selected_rsp_payload;
-            req_busy          <= 1'b0;
-            dbg_rsp_fire      <= 1'b1;
-            dbg_rsp_slot      <= active_slot;
-        end
-
-        // Dispatch a buffered request when the router is idle.
-        if(req_pending && !req_busy && !rsp_pending)
-        begin
-            if(req_msg_type_r != MSG_REQUEST)
+            if(req_msg_type == MSG_REQUEST)
             begin
-                router_error     <= 1'b1;
-                rsp_pending      <= 1'b1;
-                rsp_server_id_r  <= req_service_id_r;
-                rsp_msg_type_r    <= MSG_ERROR;
-                rsp_payload_r     <= ERR_BAD_TYPE;
-                req_pending       <= 1'b0;
+                if(request_active || response_ready)
+                begin
+                    router_error  <= 1'b1;
+                    out_pending   <= 1'b1;
+                    out_server_id <= req_service_id;
+                    out_msg_type  <= MSG_ERROR;
+                    out_payload   <= ERR_BUSY;
+                end
+                else if(service_match)
+                begin
+                    slot_req_valid[req_slot] <= 1'b1;
+                    slot_req_msg_type[(req_slot*4) +: 4] <= req_msg_type;
+                    slot_req_payload[(req_slot*32) +: 32] <= req_payload;
+                    request_active  <= 1'b1;
+                    active_slot     <= req_slot;
+                    active_service_id <= req_service_id;
+                    out_pending     <= 1'b1;
+                    out_server_id   <= req_service_id;
+                    out_msg_type    <= MSG_RESPONSE;
+                    out_payload     <= 32'h0000_0000;
+                    dbg_req_fire    <= 1'b1;
+                    dbg_req_slot    <= req_slot;
+                end
+                else
+                begin
+                    router_error  <= 1'b1;
+                    out_pending   <= 1'b1;
+                    out_server_id <= req_service_id;
+                    out_msg_type  <= MSG_ERROR;
+                    out_payload   <= ERR_INVALID_SERVICE;
+                end
             end
-            else if(found_match)
+            else if(req_msg_type == MSG_POLL)
             begin
-                slot_req_valid[found_slot] <= 1'b1;
-                slot_req_msg_type[(found_slot*4) +: 4] <= req_msg_type_r;
-                slot_req_payload[(found_slot*32) +: 32] <= req_payload_r;
-                req_busy          <= 1'b1;
-                active_slot       <= found_slot;
-                active_service_id <= req_service_id_r;
-                req_pending       <= 1'b0;
-                dbg_req_fire      <= 1'b1;
-                dbg_req_slot      <= found_slot;
+                if(response_ready && (req_service_id == active_service_id))
+                begin
+                    response_ready <= 1'b0;
+                    out_pending    <= 1'b1;
+                    out_server_id  <= active_service_id;
+                    out_msg_type   <= mailbox_msg_type;
+                    out_payload    <= mailbox_payload;
+                end
+                else
+                begin
+                    router_error  <= 1'b1;
+                    out_pending   <= 1'b1;
+                    out_server_id <= req_service_id;
+                    out_msg_type  <= MSG_ERROR;
+                    out_payload   <= ERR_BUSY;
+                end
             end
             else
             begin
-                router_error     <= 1'b1;
-                rsp_pending      <= 1'b1;
-                rsp_server_id_r  <= req_service_id_r;
-                rsp_msg_type_r   <= MSG_ERROR;
-                rsp_payload_r    <= ERR_INVALID_SERVICE;
-                req_pending      <= 1'b0;
+                router_error  <= 1'b1;
+                out_pending   <= 1'b1;
+                out_server_id <= req_service_id;
+                out_msg_type  <= MSG_ERROR;
+                out_payload   <= ERR_BAD_TYPE;
             end
         end
     end

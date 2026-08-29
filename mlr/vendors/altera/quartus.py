@@ -204,8 +204,7 @@ def run_quartus(eda_exe: Path, tcl_path: Path, quartus_dir: Path) -> None:
         print(f"[ERROR] Quartus compile failed with exit code {return_code}")
         return
 
-    dist_dir = quartus_dir.parent / "dist"
-    dist_dir.mkdir(parents=True, exist_ok=True)
+    dist_dir = quartus_dir.parent
     src_sof = quartus_dir / "output_files" / f"{PROJECT_NAME}.sof"
     if src_sof.exists():
         shutil.copy(src_sof, dist_dir / f"{PROJECT_NAME}.sof")
