@@ -16,6 +16,7 @@ from mlr.codegen.protocol import (
     RESPONSE_MSG_TYPE,
     SERIALIZED_TURNAROUND_LEN,
     TURNAROUND_BYTE,
+    TURNAROUND_LEN,
 )
 from mlr.project import ComponentSpec, ProjectSpec, ServiceSpec, sanitize_identifier
 
