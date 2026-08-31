@@ -44,6 +44,10 @@ PeriphX 是面向 MCU 开发者的可配置 FPGA 外设框架。
   - Python 生成器，负责读取 manifest 并生成 RTL / SDK / Quartus 输入
 - `userSpace/dist/`
   - 构建输出目录；这里面的内容都是生成物
+- `examples/`
+  - MCU 接入示例及其 manifest；生成的 SDK / RTL 不提交到仓库
+- `tests/`
+  - 已忽略的本地临时输出和验证目录，不存放受维护源码
 - `docs/frame_format.md`
   - 当前协议帧格式的说明
 
@@ -126,12 +130,22 @@ python -m mlr build
 
 - [`userSpace/dist/periphx_generated.sof`](userSpace/dist/periphx_generated.sof)
 
+如果要生成 `pwm_led` 示例对应的产物，而不是默认工作区，请运行：
+
+```powershell
+python -m mlr build --workspace examples/pwm_led/src/manifest --generate-only
+```
+
+示例 SDK 会生成到 `examples/pwm_led/src/manifest/dist/sdk/`。
+
 ## 说明
 
 - 当前基线已经围绕 `pwm_led` 参考路径和生成式 UART 组件路径验证。
 - 如果你修改了 `manifest.yaml` 里组件或服务的顺序，重新生成后服务 ID 会变化，
   因为 ID 是构建时分配的。
 - 所有生成文件都放在 `userSpace/dist`，不要手改。
+- 示例 SDK 应从示例自己的 manifest 生成，不要把生成的 SDK 快照复制进示例源码目录。
+- `tests/` 只用于本地临时输出和一次性验证，不存放业务逻辑或受维护测试。
 - 日常开发时，把 `userSpace/manifest.yaml` 当作输入，把 `userSpace/dist/` 当作可丢弃输出。
 - 后续开发优先级记录在 [`MLR_TBD.md`](MLR_TBD.md)。当前方向包括 IRQ 机制、更完整的 I2C master、GPIO、SPI master、Timer、更多测试/CI 和更多 example。
 

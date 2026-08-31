@@ -46,6 +46,10 @@ What is still true:
     inputs
 - `userSpace/dist/`
   - Generated artifacts; this is the output directory for the current build
+- `examples/`
+  - MCU integration examples and their manifests; generated SDK/RTL files are not committed
+- `tests/`
+  - Ignored scratch space for temporary local output and validation only; it contains no maintained source
 - `docs/frame_format.md`
   - Canonical frame-format note for the current protocol contract
 
@@ -132,12 +136,22 @@ bitstream into:
 
 - [`userSpace/dist/periphx_generated.sof`](userSpace/dist/periphx_generated.sof)
 
+To generate artifacts for the `pwm_led` example instead of the default workspace:
+
+```powershell
+python -m mlr build --workspace examples/pwm_led/src/manifest --generate-only
+```
+
+The example SDK is generated under `examples/pwm_led/src/manifest/dist/sdk/`.
+
 ## Notes
 
 - The current build is validated around the `pwm_led` reference path and the generated UART component path.
 - If you change the order of components or services in `manifest.yaml`, the
   generated service IDs will change because IDs are assigned during the build.
 - Generated files live under `userSpace/dist`; do not edit them by hand.
+- Generate an example's SDK from its manifest; do not copy generated SDK snapshots into example source directories.
+- `tests/` is ignored scratch space for temporary output and one-off validation, not a home for business logic or maintained tests.
 - For day-to-day work, treat `userSpace/manifest.yaml` as the build input and
   `userSpace/dist/` as disposable output.
 - Future development priorities are tracked in [`MLR_TBD.md`](MLR_TBD.md). Current planned directions include IRQ support, a fuller I2C master, GPIO, SPI master, Timer, more tests/CI, and more examples.

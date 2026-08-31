@@ -1,97 +1,56 @@
 # PeriphX STM32F103C8T6 Breathing LED Example
 
-> Date: 2026-07-19  
-> PeriphX commit: `d0f2e30646a9754e9564c81ef6c2cde5ea771789`
+This example drives two PeriphX `pwm_led` instances from an STM32F103C8T6 over SPI. The MCU sweeps the PWM duty cycle to produce a breathing-light effect.
 
-This example shows how to drive a PeriphX `pwm_led` component from an STM32F103C8T6 MCU over SPI.
-It demonstrates a simple breathing-light effect by sweeping the PWM duty cycle from 0% to 100% and back.
-
-## Target platform
+## Target Platform
 
 - MCU: STM32F103C8T6
 - IDE: Keil MDK-ARM uVision 5
-- Compiler: Arm Compiler 5 (Keil default "compiler version 5")
-- FPGA side: PeriphX bitstream generated from the commit listed above
+- Compiler: Arm Compiler 5
+- SPI: master, Mode 0, 8-bit, MSB first, manual CS
 
-## What this example does
+## Source Layout
 
-The example performs the following steps:
+- `src/manifest/manifest.yaml`: FPGA component, pin, and service configuration
+- `src/mcu/main.c`: STM32 SPI transport and breathing-light application
+- `src/mcu/Delay.c` and `Delay.h`: example timing helpers
 
-1. Initializes SPI1 as master in SPI Mode 0
-2. Uses a manual CS pin instead of hardware NSS
-3. Sends PeriphX PWM configuration frames through `periphx_device_init(...)`
-4. Sweeps the LED duty cycle smoothly to create a breathing effect
+`periphx_sdk.c` and `periphx_sdk.h` are generated artifacts and are intentionally not stored under `src/mcu/`.
 
-The example is intentionally simple and is meant to be the first bring-up reference for PeriphX on STM32F103C8T6.
+## Generate Matching Artifacts
 
-## Hardware requirements
+From the PeriphX repository root, run:
 
-- An STM32F103C8T6 board
-- A PeriphX-capable FPGA board flashed with the matching `periphx_generated.sof`
-- SPI wiring:
-  - `SPI_CLK`
-  - `SPI_CS_N`
-  - `SPI_MOSI`
-  - `SPI_MISO`
-  - shared `GND`
+```powershell
+python -m mlr build --workspace examples/pwm_led/src/manifest --generate-only
+```
 
-## SPI configuration
+This writes:
 
-The STM32 side uses:
+- `examples/pwm_led/src/manifest/dist/rtl/periphx_generated.v`
+- `examples/pwm_led/src/manifest/dist/sdk/periphx_sdk.c`
+- `examples/pwm_led/src/manifest/dist/sdk/periphx_sdk.h`
+- `examples/pwm_led/src/manifest/dist/meta/service_map.json`
 
-- SPI Mode 0
-- 8-bit transfer
-- MSB first
-- Manual CS control
+To run Quartus and produce the matching FPGA bitstream, omit `--generate-only`:
 
-The SPI clock is intentionally kept slow for bring-up.  
-If the link is stable, you may increase the clock later.
+```powershell
+python -m mlr build --workspace examples/pwm_led/src/manifest
+```
 
-## Project files
+The full flow writes `examples/pwm_led/src/manifest/dist/periphx_generated.sof`. The `EDA_path` in the example manifest must point to a valid `quartus_sh` executable.
 
-The example is based on the Keil project located in:
+## MCU Build
 
-- `C:\Users\guo\Desktop\stm32_rpoject\PeriphX_test`
+1. Add `src/mcu/main.c`, `Delay.c`, and `Delay.h` to the STM32 Keil project.
+2. Add the generated `manifest/dist/sdk/periphx_sdk.c` to the project.
+3. Add `manifest/dist/sdk/` to the compiler include paths so `main.c` can include `periphx_sdk.h`.
+4. Build with Arm Compiler 5 and flash the STM32F103C8T6.
+5. Program the FPGA with the bitstream produced from the same manifest.
 
-Important files:
+## Expected Behavior
 
-- `main.c`
-- `User/periphx_sdk.c`
-- `User/periphx_sdk.h`
+- The STM32 periodically updates both PWM services through PeriphX.
+- The LEDs show a smooth breathing effect after boot.
 
-## Build instructions
-
-1. Open the Keil project for `PeriphX_test`
-2. Select **Arm Compiler 5**
-3. Build the project
-4. Flash the STM32F103C8T6 target
-
-## FPGA side
-
-Make sure the FPGA is programmed with the matching bitstream generated from the same PeriphX commit.
-
-The generated build artifacts are stored under:
-
-- `tests/build/mlr/dist/periphx_generated.sof`
-- `tests/build/mlr/sdk/periphx_sdk.h`
-- `tests/build/mlr/sdk/periphx_sdk.c`
-
-## Expected behavior
-
-When the setup is correct:
-
-- The STM32 repeatedly updates the PWM duty cycle through PeriphX
-- The LED should show a smooth breathing effect
-- The example should not require any manual interaction after boot
-
-## Notes
-
-- This example is a bring-up reference, not a final production application.
-- The PeriphX SDK and FPGA bitstream must match the same commit family.
-- If the LED only toggles or blinks instead of breathing, check:
-  - SPI mode
-  - CS wiring
-  - SPI clock rate
-  - FPGA bitstream version
-  - Whether the correct `periphx_sdk.c/.h` files are used
-
+If the LEDs only blink or stay fixed, check the SPI mode, manual CS timing, wiring, clock rate, and that the MCU SDK and FPGA bitstream were generated from the same manifest.

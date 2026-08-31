@@ -210,5 +210,12 @@ def emit_top_module(spec: ProjectSpec) -> list[str]:
 # @param component 组件规格信息。
 # @param pin_name 组件 interface 中的引脚名称。
 # @return True 表示输出引脚，False 表示输入或双向引脚。
-def is_output_pin(component: ComponentSpec, pin_name: str) -> bool:
-    return pin_direction(component, pin_name) == "output"
+def pin_direction(component: ComponentSpec, pin_name: str) -> str:
+    """Return the Verilog direction for a component pin."""
+    if component.component_type == "pwm_led":
+        return "output" if is_pwm_led_output_pin(pin_name) else "input"
+    if component.component_type == "uart":
+        return "output" if is_uart_output_pin(pin_name) else "input"
+    if component.component_type == "i2c":
+        return i2c_pin_direction(pin_name)
+    raise ValueError(f"unsupported component type: {component.component_type}")

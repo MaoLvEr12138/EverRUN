@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from mlr.project import ProjectSpec
+from mlr.project import ProjectSpec, find_repo_root
 
 PROJECT_NAME = "periphx_generated"
 
@@ -32,8 +32,7 @@ def run_quartus_flow(
 
     eda_exe = Path(str(eda_path))
     if not eda_exe.exists():
-        print(f"[INFO] Quartus executable not found, bitstream build skipped: {eda_exe}")
-        return
+        raise FileNotFoundError(f"Quartus executable not found: {eda_exe}")
 
     quartus_dir = output_root / "quartus"
     quartus_dir.mkdir(parents=True, exist_ok=True)
@@ -41,28 +40,6 @@ def run_quartus_flow(
     write_quartus_script(spec, generated_rtl, tcl_path, quartus_dir)
     print("[INFO] Quartus compile started. This step can take several minutes.")
     run_quartus(eda_exe, tcl_path, quartus_dir)
-
-
-# @brief 执行兼容旧入口日志行为的 Altera Quartus 编译流程。
-# @param spec 规范化后的工程配置、组件和服务信息。
-# @param generated_rtl 已生成的顶层 RTL 文件路径。
-# @param output_root mlr 产物输出根目录。
-# @return None。
-def run_legacy_quartus_flow(
-    spec: ProjectSpec,
-    generated_rtl: Path,
-    output_root: Path,
-) -> None:
-    eda_path = spec.fpga.get("EDA_path")
-    if not eda_path or not Path(str(eda_path)).exists():
-        print("[INFO] Quartus executable not found, generation only.")
-        return
-
-    quartus_dir = output_root / "quartus"
-    quartus_dir.mkdir(parents=True, exist_ok=True)
-    tcl_path = quartus_dir / "run_flow.tcl"
-    write_quartus_script(spec, generated_rtl, tcl_path, quartus_dir)
-    run_quartus(Path(str(eda_path)), tcl_path, quartus_dir)
 
 
 # @brief 生成 Quartus 编译用 TCL 脚本和配套 SDC 文件。
@@ -77,7 +54,7 @@ def write_quartus_script(
     tcl_path: Path,
     quartus_dir: Path,
 ) -> None:
-    repo_root = spec.workspace_dir.parent
+    repo_root = find_repo_root(spec.workspace_dir)
     core_rtl_dir = repo_root / "components" / "core"
     sdc_path = quartus_dir / f"{PROJECT_NAME}.sdc"
     write_quartus_sdc(spec, sdc_path)
@@ -201,14 +178,15 @@ def run_quartus(eda_exe: Path, tcl_path: Path, quartus_dir: Path) -> None:
         return_code = process.wait()
 
     if return_code != 0:
-        print(f"[ERROR] Quartus compile failed with exit code {return_code}")
-        return
+        raise RuntimeError(f"Quartus compile failed with exit code {return_code}")
 
     dist_dir = quartus_dir.parent
     src_sof = quartus_dir / "output_files" / f"{PROJECT_NAME}.sof"
     if src_sof.exists():
         shutil.copy(src_sof, dist_dir / f"{PROJECT_NAME}.sof")
         print(f"[OK] Bitstream copied to {dist_dir / f'{PROJECT_NAME}.sof'}")
+    else:
+        raise FileNotFoundError(f"Quartus completed without producing {src_sof}")
 
     for child_name in ("db", "incremental_db", "output_files"):
         child = quartus_dir / child_name

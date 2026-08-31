@@ -16,11 +16,7 @@ mlr = "mlr.cli:main"
 [tool.setuptools.packages.find]
 include = ["mlr*"]
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-
 [tool.ruff]
-exclude = ["tests/build"]
 line-length = 100
 target-version = "py311"
 

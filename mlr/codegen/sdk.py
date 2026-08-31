@@ -8,7 +8,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from mlr.codegen.protocol import (
+    BRIDGE_LATENCY_LEN,
     ERROR_MSG_TYPE,
+    ERR_BUSY,
     EVENT_MSG_TYPE,
     FRAME_LEN,
     POLL_MSG_TYPE,
@@ -50,12 +52,21 @@ def write_sdk_header(spec: ProjectSpec, path: Path) -> Path:
     lines.append("#include <stdint.h>")
     lines.append("")
     lines.append(f"#define PERIPHX_FRAME_LEN {FRAME_LEN}u")
+    lines.append(f"#define PERIPHX_BRIDGE_LATENCY_LEN {BRIDGE_LATENCY_LEN}u")
+    lines.append(
+        f"#define PERIPHX_SERIALIZED_TURNAROUND_LEN {SERIALIZED_TURNAROUND_LEN}u"
+    )
     lines.append(f"#define PERIPHX_TURNAROUND_LEN {TURNAROUND_LEN}u")
-    lines.append("#define PERIPHX_TRANSACTION_LEN (PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN)")
+    lines.append("#define PERIPHX_RESPONSE_OFFSET (PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN)")
+    lines.append("#define PERIPHX_TRANSACTION_LEN (PERIPHX_RESPONSE_OFFSET + PERIPHX_FRAME_LEN)")
+    lines.append("#define PERIPHX_EXCHANGE_LEN PERIPHX_TRANSACTION_LEN")
+    lines.append("#define PERIPHX_DEFAULT_MAX_POLLS 16u")
     lines.append(f"#define PERIPHX_MSG_REQUEST {REQUEST_MSG_TYPE:#x}u")
     lines.append(f"#define PERIPHX_MSG_RESPONSE {RESPONSE_MSG_TYPE:#x}u")
     lines.append(f"#define PERIPHX_MSG_EVENT {EVENT_MSG_TYPE:#x}u")
     lines.append(f"#define PERIPHX_MSG_ERROR {ERROR_MSG_TYPE:#x}u")
+    lines.append(f"#define PERIPHX_MSG_POLL {POLL_MSG_TYPE:#x}u")
+    lines.append(f"#define PERIPHX_BUSY_PAYLOAD 0x{ERR_BUSY:08X}u")
     lines.append("")
     lines.append("/*")
     lines.append(" * PeriphX transport baseline:")
@@ -109,12 +120,25 @@ def write_sdk_header(spec: ProjectSpec, path: Path) -> Path:
         lines.append(f"#define {macro} {service.service_id}u")
     lines.append("")
     lines.append("void periphx_device_init(periphx_device_t *dev, periphx_transport_fn transfer, void *user);")
+    lines.append("void periphx_device_set_time_ms(periphx_device_t *dev, periphx_time_ms_fn time_ms);")
     lines.append(
         "int periphx_transfer_frame(periphx_device_t *dev, const periphx_frame_t *request, periphx_frame_t *response);"
     )
+    lines.append(
+        "int periphx_transfer_frame_poll(periphx_device_t *dev, const periphx_frame_t *request, periphx_frame_t *response, uint32_t max_polls);"
+    )
+    lines.append(
+        "int periphx_transfer_frame_timeout_ms(periphx_device_t *dev, const periphx_frame_t *request, periphx_frame_t *response, uint32_t timeout_ms);"
+    )
     lines.append("int periphx_call_u32(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t *response_value);")
+    lines.append("int periphx_call_u32_poll(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t max_polls, uint32_t *response_value);")
+    lines.append("int periphx_call_u32_timeout_ms(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t timeout_ms, uint32_t *response_value);")
     lines.append("int periphx_call_u8(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t *response_value);")
+    lines.append("int periphx_call_u8_poll(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t max_polls, uint32_t *response_value);")
+    lines.append("int periphx_call_u8_timeout_ms(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t timeout_ms, uint32_t *response_value);")
     lines.append("int periphx_call_bool(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t *response_value);")
+    lines.append("int periphx_call_bool_poll(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t max_polls, uint32_t *response_value);")
+    lines.append("int periphx_call_bool_timeout_ms(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t timeout_ms, uint32_t *response_value);")
     lines.append("")
     for component in spec.components:
         if component.component_type == "uart":
@@ -136,193 +160,8 @@ def write_sdk_header(spec: ProjectSpec, path: Path) -> Path:
 # @param path SDK 源文件目标路径。
 # @return 写入完成后的目标路径。
 def write_sdk_source(spec: ProjectSpec, path: Path) -> Path:
-    lines: list[str] = []
-    lines.append('#include "periphx_sdk.h"')
-    lines.append("")
-    lines.append("static uint8_t crc4_step(uint8_t crc_in, uint8_t bit_in)")
-    lines.append("{")
-    lines.append("    uint8_t feedback = (uint8_t)(((crc_in >> 3) ^ bit_in) & 0x1u);")
-    lines.append("    uint8_t crc_out = (uint8_t)((crc_in << 1) & 0xFu);")
-    lines.append("    if (feedback) {")
-    lines.append("        crc_out ^= 0x3u;")
-    lines.append("    }")
-    lines.append("    return (uint8_t)(crc_out & 0xFu);")
-    lines.append("}")
-    lines.append("")
-    lines.append("static uint8_t crc4_byte(uint8_t crc_in, uint8_t data)")
-    lines.append("{")
-    lines.append("    for (int bit = 7; bit >= 0; --bit) {")
-    lines.append("        crc_in = crc4_step(crc_in, (uint8_t)((data >> bit) & 0x1u));")
-    lines.append("    }")
-    lines.append("    return (uint8_t)(crc_in & 0xFu);")
-    lines.append("}")
-    lines.append("")
-    lines.append("static uint8_t crc4_nibble(uint8_t crc_in, uint8_t data)")
-    lines.append("{")
-    lines.append("    for (int bit = 3; bit >= 0; --bit) {")
-    lines.append("        crc_in = crc4_step(crc_in, (uint8_t)((data >> bit) & 0x1u));")
-    lines.append("    }")
-    lines.append("    return (uint8_t)(crc_in & 0xFu);")
-    lines.append("}")
-    lines.append("")
-    lines.append("static uint8_t crc4_frame(const periphx_frame_t *frame)")
-    lines.append("{")
-    lines.append("    uint8_t crc = 0u;")
-    lines.append("    crc = crc4_byte(crc, frame->server_id);")
-    lines.append("    crc = crc4_byte(crc, (uint8_t)(frame->payload >> 24));")
-    lines.append("    crc = crc4_byte(crc, (uint8_t)(frame->payload >> 16));")
-    lines.append("    crc = crc4_byte(crc, (uint8_t)(frame->payload >> 8));")
-    lines.append("    crc = crc4_byte(crc, (uint8_t)frame->payload);")
-    lines.append("    crc = crc4_nibble(crc, frame->msg_type);")
-    lines.append("    return (uint8_t)(crc & 0xFu);")
-    lines.append("}")
-    lines.append("")
-    lines.append(
-        "static void pack_frame(const periphx_frame_t *frame, uint8_t bytes[PERIPHX_FRAME_LEN])"
-    )
-    lines.append("{")
-    lines.append("    bytes[0] = frame->server_id;")
-    lines.append("    bytes[1] = (uint8_t)(frame->payload >> 24);")
-    lines.append("    bytes[2] = (uint8_t)(frame->payload >> 16);")
-    lines.append("    bytes[3] = (uint8_t)(frame->payload >> 8);")
-    lines.append("    bytes[4] = (uint8_t)frame->payload;")
-    lines.append(
-        "    bytes[5] = (uint8_t)(((frame->crc4 & 0xFu) << 4) | (frame->msg_type & 0xFu));"
-    )
-    lines.append("}")
-    lines.append("")
-    lines.append(
-        "static void unpack_frame(periphx_frame_t *frame, const uint8_t bytes[PERIPHX_FRAME_LEN])"
-    )
-    lines.append("{")
-    lines.append("    frame->server_id = bytes[0];")
-    lines.append(
-        "    frame->payload = ((uint32_t)bytes[1] << 24) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 8) | (uint32_t)bytes[4];"
-    )
-    lines.append("    frame->msg_type = (uint8_t)(bytes[5] & 0xFu);")
-    lines.append("    frame->crc4 = (uint8_t)((bytes[5] >> 4) & 0xFu);")
-    lines.append("}")
-    lines.append("")
-    lines.append(
-        "void periphx_device_init(periphx_device_t *dev, periphx_transport_fn transfer, void *user)"
-    )
-    lines.append("{")
-    lines.append("    if(dev != NULL) {")
-    lines.append("        dev->transfer = transfer;")
-    lines.append("        dev->time_ms = NULL;")
-    lines.append("        dev->user = user;")
-    lines.append("    }")
-    lines.append("}")
-    lines.append("")
-    lines.append("void periphx_device_set_time_ms(periphx_device_t *dev, periphx_time_ms_fn time_ms)")
-    lines.append("{")
-    lines.append("    if(dev != NULL) {")
-    lines.append("        dev->time_ms = time_ms;")
-    lines.append("    }")
-    lines.append("}")
-    lines.append("")
-    lines.append(
-        "static int transfer_bytes(periphx_device_t *dev, const uint8_t *tx_bytes, uint8_t *rx_bytes, size_t len)"
-    )
-    lines.append("{")
-    lines.append("    if(dev->transfer == NULL) {")
-    lines.append("        return PERIPHX_ERR_IO;")
-    lines.append("    }")
-    lines.append("    if (dev->transfer(dev->user, tx_bytes, rx_bytes, len) != 0) {")
-    lines.append("        return PERIPHX_ERR_IO;")
-    lines.append("    }")
-    lines.append("    return PERIPHX_OK;")
-    lines.append("}")
-    lines.append("")
-    lines.append("int periphx_transfer_frame(periphx_device_t *dev, const periphx_frame_t *request, periphx_frame_t *response)")
-    lines.append("{")
-    lines.append("    uint8_t tx_bytes[PERIPHX_TRANSACTION_LEN];")
-    lines.append("    uint8_t rx_bytes[PERIPHX_TRANSACTION_LEN];")
-    lines.append("    periphx_frame_t tmp = *request;")
-    lines.append("    tmp.msg_type &= 0xFu;")
-    lines.append("    tmp.crc4 = crc4_frame(&tmp);")
-    lines.append("    pack_frame(&tmp, tx_bytes);")
-    lines.append("    #if PERIPHX_DEBUG_DEFERRED_READBACK")
-    lines.append("    for(size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {")
-    lines.append("        tx_bytes[PERIPHX_FRAME_LEN + i] = PERIPHX_DEBUG_READBACK_TOKEN;")
-    lines.append("    }")
-    lines.append("    #else")
-    lines.append("    for(size_t i = 0; i < PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN; ++i) {")
-    lines.append(f"        tx_bytes[PERIPHX_FRAME_LEN + i] = 0x{TURNAROUND_BYTE:02X}u;")
-    lines.append("    }")
-    lines.append("    #endif")
-    lines.append("    /*")
-    lines.append("     * Transaction layout:")
-    lines.append("     *   - bytes 0..5  : request frame")
-    lines.append("     *   - bytes 6..8  : byte-alignment window")
-    lines.append("     *   - bytes 9..14 : readback frame")
-    lines.append("     * The alignment window is part of the current transport contract and")
-    lines.append("     * keeps the response byte boundary stable while the FPGA bridge drains")
-    lines.append("     * the request through parse/router/component logic.")
-    lines.append("     */")
-    lines.append("    if(transfer_bytes(dev, tx_bytes, rx_bytes, PERIPHX_TRANSACTION_LEN) != PERIPHX_OK) {")
-    lines.append("        return PERIPHX_ERR_IO;")
-    lines.append("    }")
-    lines.append("    unpack_frame(response, rx_bytes + PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN);")
-    lines.append("    if(crc4_frame(response) != response->crc4) {")
-    lines.append("        return PERIPHX_ERR_CRC;")
-    lines.append("    }")
-    lines.append("    if(response->server_id != request->server_id) {")
-    lines.append("        return PERIPHX_ERR_RESPONSE;")
-    lines.append("    }")
-    lines.append("    return PERIPHX_OK;")
-    lines.append("}")
-    lines.append("")
-    lines.append("int periphx_call_u32(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t *response_value)")
-    lines.append("{")
-    lines.append("    periphx_frame_t request = { service_id, value, PERIPHX_MSG_REQUEST, 0u };")
-    lines.append("    periphx_frame_t response = {0};")
-    lines.append("    int status = periphx_transfer_frame(dev, &request, &response);")
-    lines.append("    if(status != PERIPHX_OK) {")
-    lines.append("        return status;")
-    lines.append("    }")
-    lines.append("    if(response.msg_type == PERIPHX_MSG_ERROR) {")
-    lines.append("        return PERIPHX_ERR_RESPONSE;")
-    lines.append("    }")
-    lines.append("    if(response.msg_type != PERIPHX_MSG_RESPONSE) {")
-    lines.append("        return PERIPHX_ERR_RESPONSE;")
-    lines.append("    }")
-    lines.append("    if(response_value != NULL) {")
-    lines.append("        *response_value = response.payload;")
-    lines.append("    }")
-    lines.append("    return PERIPHX_OK;")
-    lines.append("}")
-    lines.append("")
-    lines.append("int periphx_call_u8(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t *response_value)")
-    lines.append("{")
-    lines.append("    int status = PERIPHX_ERR_PARAM;")
-    lines.append("    uint32_t start_ms = 0u;")
-    lines.append("    uint32_t now_ms = 0u;")
-    lines.append("")
-    lines.append("    if((dev != NULL) && (dev->time_ms != NULL)) {")
-    lines.append("        status = periphx_submit_request(dev, request);")
-    lines.append("        if(status == PERIPHX_OK) {")
-    lines.append("            start_ms = dev->time_ms(dev->user);")
-    lines.append("            do {")
-    lines.append("                status = periphx_poll_response_once(dev, request, response);")
-    lines.append("                if(status == PERIPHX_ERR_BUSY) {")
-    lines.append("                    now_ms = dev->time_ms(dev->user);")
-    lines.append("                }")
-    lines.append("            } while((status == PERIPHX_ERR_BUSY) && (((uint32_t)(now_ms - start_ms)) < timeout_ms));")
-    lines.append("            if(status == PERIPHX_ERR_BUSY) {")
-    lines.append("                status = PERIPHX_ERR_TIMEOUT;")
-    lines.append("            }")
-    lines.append("        }")
-    lines.append("    }")
-    lines.append("    return status;")
-    lines.append("}")
-    lines.append("")
-    lines.append("int periphx_call_bool(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t *response_value)")
-    lines.append("{")
-    lines.append("    return periphx_transfer_frame_poll(dev, request, response, PERIPHX_DEFAULT_MAX_POLLS);")
-    lines.append("}")
-    lines.append("")
-    lines.extend(emit_call_helpers())
+    lines = ['#include "periphx_sdk.h"', ""]
+    lines.extend(emit_protocol_source())
     lines.append("")
     if has_uart(spec):
         lines.extend(emit_uart_pack_config())
@@ -437,8 +276,8 @@ def emit_protocol_source() -> list[str]:
         "",
         "static int periphx_exchange_frame(periphx_device_t *dev, const periphx_frame_t *request, periphx_frame_t *response)",
         "{",
-        "    uint8_t tx_bytes[PERIPHX_EXCHANGE_LEN];",
-        "    uint8_t rx_bytes[PERIPHX_EXCHANGE_LEN];",
+        "    uint8_t tx_bytes[PERIPHX_TRANSACTION_LEN];",
+        "    uint8_t rx_bytes[PERIPHX_TRANSACTION_LEN];",
         "    int status = PERIPHX_OK;",
         "",
         "    if((request == NULL) || (response == NULL)) {",
@@ -451,10 +290,10 @@ def emit_protocol_source() -> list[str]:
         "        for(size_t i = 0u; i < (PERIPHX_TURNAROUND_LEN + PERIPHX_FRAME_LEN); ++i) {",
         f"            tx_bytes[PERIPHX_FRAME_LEN + i] = 0x{TURNAROUND_BYTE:02X}u;",
         "        }",
-        "        status = transfer_bytes(dev, tx_bytes, rx_bytes, PERIPHX_EXCHANGE_LEN);",
+        "        status = transfer_bytes(dev, tx_bytes, rx_bytes, PERIPHX_TRANSACTION_LEN);",
         "        if(status == PERIPHX_OK) {",
-        "            const uint8_t *readback = &rx_bytes[PERIPHX_FRAME_LEN + PERIPHX_TURNAROUND_LEN];",
-        "            unpack_frame(response, readback);",
+        "            /* bytes 10..15: readback frame */",
+        "            unpack_frame(response, rx_bytes + PERIPHX_RESPONSE_OFFSET);",
         "            if(crc4_frame(response) != response->crc4) {",
         "                status = PERIPHX_ERR_CRC;",
         "            } else if(response->server_id != request->server_id) {",
@@ -781,80 +620,20 @@ def emit_uart_header_functions(component: ComponentSpec) -> list[str]:
 
 
 # @brief 输出通用调用 helper 实现。
-def emit_call_helpers() -> list[str]:
+def emit_i2c_header_functions(component: ComponentSpec) -> list[str]:
+    """Emit the high-level transaction API for one I2C component."""
+    prefix = sanitize_identifier(f"periphx_{component.name}")
     return [
-        "int periphx_call_u32_poll(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t max_polls, uint32_t *response_value)",
-        "{",
-        "    periphx_frame_t request = { service_id, value, PERIPHX_MSG_REQUEST, 0u };",
-        "    periphx_frame_t response = {0u, 0u, 0u, 0u};",
-        "    int status = periphx_transfer_frame_poll(dev, &request, &response, max_polls);",
-        "    if(status == PERIPHX_OK) {",
-        "        if(response.msg_type == PERIPHX_MSG_ERROR) {",
-        "            status = PERIPHX_ERR_RESPONSE;",
-        "        } else if(response.msg_type != PERIPHX_MSG_RESPONSE) {",
-        "            status = PERIPHX_ERR_RESPONSE;",
-        "        } else {",
-        "            if(response_value != NULL) {",
-        "                *response_value = response.payload;",
-        "            }",
-        "        }",
-        "    }",
-        "    return status;",
-        "}",
+        f"int {prefix}_i2c_configure(periphx_device_t *dev, const periphx_i2c_config_t *config);",
+        f"int {prefix}_i2c_configure_poll(periphx_device_t *dev, const periphx_i2c_config_t *config, uint32_t max_polls);",
+        f"int {prefix}_i2c_configure_timeout_ms(periphx_device_t *dev, const periphx_i2c_config_t *config, uint32_t timeout_ms);",
+        f"int {prefix}_i2c_write(periphx_device_t *dev, const periphx_i2c_transfer_t *transfer);",
+        f"int {prefix}_i2c_write_poll(periphx_device_t *dev, const periphx_i2c_transfer_t *transfer, uint32_t max_polls);",
+        f"int {prefix}_i2c_write_timeout_ms(periphx_device_t *dev, const periphx_i2c_transfer_t *transfer, uint32_t timeout_ms);",
+        f"int {prefix}_i2c_read(periphx_device_t *dev, periphx_i2c_transfer_t *transfer);",
+        f"int {prefix}_i2c_read_poll(periphx_device_t *dev, periphx_i2c_transfer_t *transfer, uint32_t max_polls);",
+        f"int {prefix}_i2c_read_timeout_ms(periphx_device_t *dev, periphx_i2c_transfer_t *transfer, uint32_t timeout_ms);",
         "",
-        "int periphx_call_u32_timeout_ms(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t timeout_ms, uint32_t *response_value)",
-        "{",
-        "    periphx_frame_t request = { service_id, value, PERIPHX_MSG_REQUEST, 0u };",
-        "    periphx_frame_t response = {0u, 0u, 0u, 0u};",
-        "    int status = periphx_transfer_frame_timeout_ms(dev, &request, &response, timeout_ms);",
-        "    if(status == PERIPHX_OK) {",
-        "        if(response.msg_type == PERIPHX_MSG_ERROR) {",
-        "            status = PERIPHX_ERR_RESPONSE;",
-        "        } else if(response.msg_type != PERIPHX_MSG_RESPONSE) {",
-        "            status = PERIPHX_ERR_RESPONSE;",
-        "        } else {",
-        "            if(response_value != NULL) {",
-        "                *response_value = response.payload;",
-        "            }",
-        "        }",
-        "    }",
-        "    return status;",
-        "}",
-        "",
-        "int periphx_call_u32(periphx_device_t *dev, uint8_t service_id, uint32_t value, uint32_t *response_value)",
-        "{",
-        "    return periphx_call_u32_poll(dev, service_id, value, PERIPHX_DEFAULT_MAX_POLLS, response_value);",
-        "}",
-        "",
-        "int periphx_call_u8_poll(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t max_polls, uint32_t *response_value)",
-        "{",
-        "    return periphx_call_u32_poll(dev, service_id, (uint32_t)value, max_polls, response_value);",
-        "}",
-        "",
-        "int periphx_call_u8_timeout_ms(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t timeout_ms, uint32_t *response_value)",
-        "{",
-        "    return periphx_call_u32_timeout_ms(dev, service_id, (uint32_t)value, timeout_ms, response_value);",
-        "}",
-        "",
-        "int periphx_call_u8(periphx_device_t *dev, uint8_t service_id, uint8_t value, uint32_t *response_value)",
-        "{",
-        "    return periphx_call_u8_poll(dev, service_id, value, PERIPHX_DEFAULT_MAX_POLLS, response_value);",
-        "}",
-        "",
-        "int periphx_call_bool_poll(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t max_polls, uint32_t *response_value)",
-        "{",
-        "    return periphx_call_u32_poll(dev, service_id, value ? 1u : 0u, max_polls, response_value);",
-        "}",
-        "",
-        "int periphx_call_bool_timeout_ms(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t timeout_ms, uint32_t *response_value)",
-        "{",
-        "    return periphx_call_u32_timeout_ms(dev, service_id, value ? 1u : 0u, timeout_ms, response_value);",
-        "}",
-        "",
-        "int periphx_call_bool(periphx_device_t *dev, uint8_t service_id, bool value, uint32_t *response_value)",
-        "{",
-        "    return periphx_call_bool_poll(dev, service_id, value, PERIPHX_DEFAULT_MAX_POLLS, response_value);",
-        "}",
     ]
 
 
@@ -1042,6 +821,12 @@ def emit_i2c_common_source() -> list[str]:
         "    }",
         "",
         "    if(status == PERIPHX_OK) {",
+        "        status = periphx_i2c_call_u32_wait(dev, ids->clear_status_id, 0u, use_timeout, wait_value, &response_value);",
+        "        if(status == PERIPHX_OK) {",
+        "            status = periphx_i2c_check_response(response_value);",
+        "        }",
+        "    }",
+        "    if(status == PERIPHX_OK) {",
         "        uint32_t expected_dev_addr = (uint32_t)(transfer->dev_addr & 0x7Fu);",
         "        status = periphx_i2c_call_u32_wait(dev, ids->set_dev_addr_id, transfer->dev_addr, use_timeout, wait_value, &response_value);",
         "        if(status == PERIPHX_OK) {",
@@ -1149,10 +934,35 @@ def emit_uart_source_functions(spec: ProjectSpec, component: ComponentSpec) -> l
         "{",
         "    uint32_t payload = 0u;",
         f"    int status = periphx_pack_uart_config({clock_hz}u, config, &payload);",
-        "    if(status != PERIPHX_OK) {",
-        "        return status;",
+        "    if(status == PERIPHX_OK) {",
+        f"        status = periphx_call_u32_poll(dev, {configure_macro}, payload, max_polls, response_value);",
         "    }",
-        f"    return periphx_call_u32(dev, {configure_macro}, payload, response_value);",
+        "    return status;",
+        "}",
+        "",
+        f"int {prefix}_configure_timeout_ms(periphx_device_t *dev, const periphx_uart_config_t *config, uint32_t timeout_ms, uint32_t *response_value)",
+        "{",
+        "    uint32_t payload = 0u;",
+        f"    int status = periphx_pack_uart_config({clock_hz}u, config, &payload);",
+        "    if(status == PERIPHX_OK) {",
+        f"        status = periphx_call_u32_timeout_ms(dev, {configure_macro}, payload, timeout_ms, response_value);",
+        "    }",
+        "    return status;",
+        "}",
+        "",
+        f"int {prefix}_configure(periphx_device_t *dev, const periphx_uart_config_t *config, uint32_t *response_value)",
+        "{",
+        f"    return {prefix}_configure_poll(dev, config, PERIPHX_DEFAULT_MAX_POLLS, response_value);",
+        "}",
+        "",
+        f"int {prefix}_write_byte_poll(periphx_device_t *dev, uint8_t value, uint32_t max_polls, uint32_t *response_value)",
+        "{",
+        f"    return periphx_call_u8_poll(dev, {write_macro}, value, max_polls, response_value);",
+        "}",
+        "",
+        f"int {prefix}_write_byte_timeout_ms(periphx_device_t *dev, uint8_t value, uint32_t timeout_ms, uint32_t *response_value)",
+        "{",
+        f"    return periphx_call_u8_timeout_ms(dev, {write_macro}, value, timeout_ms, response_value);",
         "}",
         "",
         f"int {prefix}_write_byte(periphx_device_t *dev, uint8_t value, uint32_t *response_value)",
@@ -1163,11 +973,18 @@ def emit_uart_source_functions(spec: ProjectSpec, component: ComponentSpec) -> l
         f"int {prefix}_read_byte_poll(periphx_device_t *dev, uint32_t max_polls, uint8_t *value)",
         "{",
         "    uint32_t response_value = 0u;",
-        f"    int status = periphx_call_u32(dev, {read_macro}, 0u, &response_value);",
-        "    if(status != PERIPHX_OK) {",
-        "        return status;",
+        f"    int status = periphx_call_u32_poll(dev, {read_macro}, 0u, max_polls, &response_value);",
+        "    if((status == PERIPHX_OK) && (value != NULL)) {",
+        "        *value = (uint8_t)(response_value & 0xFFu);",
         "    }",
-        "    if(value != NULL) {",
+        "    return status;",
+        "}",
+        "",
+        f"int {prefix}_read_byte_timeout_ms(periphx_device_t *dev, uint32_t timeout_ms, uint8_t *value)",
+        "{",
+        "    uint32_t response_value = 0u;",
+        f"    int status = periphx_call_u32_timeout_ms(dev, {read_macro}, 0u, timeout_ms, &response_value);",
+        "    if((status == PERIPHX_OK) && (value != NULL)) {",
         "        *value = (uint8_t)(response_value & 0xFFu);",
         "    }",
         "    return status;",

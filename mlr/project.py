@@ -14,6 +14,26 @@ TYPE_WIDTHS: dict[str, int] = {
     "u8": 8,
     "u32": 32,
 }
+MAX_SERVICES = 256
+
+
+def find_repo_root(workspace_dir: Path) -> Path:
+    """Find the nearest workspace ancestor that contains component definitions."""
+    resolved_workspace = workspace_dir.resolve()
+    for candidate in (resolved_workspace, *resolved_workspace.parents):
+        if (candidate / "components").is_dir():
+            return candidate
+    raise FileNotFoundError(
+        f"could not find a repository root containing components/ above {workspace_dir}"
+    )
+
+
+def _mapping(value: Any, path: str) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must be a mapping")
+    return value
 
 
 def sanitize_identifier(value: str) -> str:
@@ -91,30 +111,51 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
 
 
 def load_project_spec(workspace_dir: Path, manifest_data: dict[str, Any]) -> ProjectSpec:
-    repo_root = workspace_dir.parent
-    config = manifest_data.get("config", {}) or {}
-    fpga = config.get("fpga", {}) or {}
-    clock = config.get("clock", {}) or {}
-    rst = config.get("rst", {}) or {}
-    spi = config.get("spi", {}) or {}
+    repo_root = find_repo_root(workspace_dir)
+    config = _mapping(manifest_data.get("config"), "config")
+    fpga = _mapping(config.get("fpga"), "config.fpga")
+    clock = _mapping(config.get("clock"), "config.clock")
+    rst = _mapping(config.get("rst"), "config.rst")
+    spi = _mapping(config.get("spi"), "config.spi")
 
     components_data = manifest_data.get("components", []) or []
+    if not isinstance(components_data, list):
+        raise ValueError("components must be a list")
     components: list[ComponentSpec] = []
     services: list[ServiceSpec] = []
+    component_names: set[str] = set()
+    component_identifiers: set[str] = set()
 
-    for comp_entry in components_data:
+    for component_index, comp_entry in enumerate(components_data):
+        if not isinstance(comp_entry, dict):
+            raise ValueError(f"components[{component_index}] must be a mapping")
         comp_type = str(comp_entry.get("type", "")).strip()
         comp_name = str(comp_entry.get("name", "")).strip()
         if not comp_type:
             raise ValueError("component type cannot be empty")
         if not comp_name:
             raise ValueError(f"component {comp_type} is missing a name")
+        if comp_name in component_names:
+            raise ValueError(f"duplicate component name: {comp_name}")
+        component_identifier = sanitize_identifier(comp_name)
+        if component_identifier in component_identifiers:
+            raise ValueError(f"component name collides after sanitizing: {comp_name}")
+        component_names.add(comp_name)
+        component_identifiers.add(component_identifier)
+
+        parameters = _mapping(
+            comp_entry.get("parameters"), f"component {comp_name}.parameters"
+        )
+        pins = _mapping(comp_entry.get("pins"), f"component {comp_name}.pins")
 
         interface_path = repo_root / "components" / comp_type / "interface.yml"
         if not interface_path.exists():
             raise FileNotFoundError(f"missing interface file: {interface_path}")
 
-        interface_data = load_simple_yaml(interface_path.read_text(encoding="utf-8")) or {}
+        interface_data = _mapping(
+            load_simple_yaml(interface_path.read_text(encoding="utf-8")),
+            f"interface {interface_path}",
+        )
 
         interface_component = str(interface_data.get("component", "")).strip()
         if interface_component and interface_component != comp_type:
@@ -124,8 +165,15 @@ def load_project_spec(workspace_dir: Path, manifest_data: dict[str, Any]) -> Pro
             )
 
         service_entries = interface_data.get("services", []) or []
+        if not isinstance(service_entries, list):
+            raise ValueError(f"services in {interface_path} must be a list")
         comp_services: list[ServiceSpec] = []
-        for service_entry in service_entries:
+        service_names: set[str] = set()
+        for service_index, service_entry in enumerate(service_entries):
+            if not isinstance(service_entry, dict):
+                raise ValueError(
+                    f"services[{service_index}] in {interface_path} must be a mapping"
+                )
             service_name = str(service_entry.get("name", "")).strip()
             access = str(service_entry.get("access", "")).strip().lower()
             data_type = str(service_entry.get("type", "")).strip()
@@ -135,6 +183,9 @@ def load_project_spec(workspace_dir: Path, manifest_data: dict[str, Any]) -> Pro
 
             if not service_name:
                 raise ValueError(f"service entry in {comp_name} is missing a name")
+            if service_name in service_names:
+                raise ValueError(f"duplicate service name: {comp_name}.{service_name}")
+            service_names.add(service_name)
             if access not in {"input", "output"}:
                 raise ValueError(
                     f"service {comp_name}.{service_name} has unsupported access: {access}"
@@ -161,11 +212,17 @@ def load_project_spec(workspace_dir: Path, manifest_data: dict[str, Any]) -> Pro
             ComponentSpec(
                 component_type=comp_type,
                 name=comp_name,
-                parameters=comp_entry.get("parameters", {}) or {},
-                pins=comp_entry.get("pins", {}) or {},
+                parameters=parameters,
+                pins=pins,
                 services=comp_services,
                 interface_path=interface_path,
             )
+        )
+
+    if len(services) > MAX_SERVICES:
+        raise ValueError(
+            f"project defines {len(services)} services, but the protocol supports at most "
+            f"{MAX_SERVICES}"
         )
 
     for service_id, service in enumerate(services):

@@ -8,6 +8,11 @@ from mlr.builder import build_workspace
 
 
 def get_user_workspace() -> Path:
+    cwd = Path.cwd()
+    if (cwd / "manifest.yaml").is_file():
+        return cwd
+    if (cwd / "userSpace" / "manifest.yaml").is_file():
+        return cwd / "userSpace"
     return Path(__file__).resolve().parent.parent / "userSpace"
 
 
@@ -34,7 +39,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "build":
-        build_workspace(args.workspace, run_quartus=not args.generate_only)
+        try:
+            build_workspace(args.workspace, run_quartus=not args.generate_only)
+        except (OSError, ValueError, NotImplementedError, RuntimeError) as error:
+            print(f"[ERROR] {error}", file=sys.stderr)
+            return 1
         return 0
 
     parser.print_help()
